@@ -45,6 +45,8 @@ class User(SQLModel, table=True):
     external_id: Optional[str] = Field(default=None, index=True)
     scim_managed: bool = False
     deleted: bool = False  # removed via SCIM: hidden from SCIM, kept for audit history
+    weekly_goal: int = 3  # practice sessions per week the learner aims for
+    leaderboard_opt_in: bool = False  # shown on leaderboards only when they choose to be
 
 
 class Scenario(SQLModel, table=True):
@@ -392,3 +394,33 @@ class PersonaImage(SQLModel, table=True):
     data: bytes
     source: str = "generated"  # generated | uploaded
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class UserBadge(SQLModel, table=True):
+    """A badge a learner has earned. Badges are kept even if a later review lowers the score that earned them."""
+    user_id: str = Field(primary_key=True, foreign_key="user.id")
+    badge: str = Field(primary_key=True)
+    session_id: Optional[str] = None
+    earned_at: datetime = Field(default_factory=utcnow)
+
+
+class Challenge(SQLModel, table=True):
+    """A time-boxed competition learners opt into, e.g. "most sessions this week" or "best objection-handling score"."""
+    id: str = Field(default_factory=lambda: new_id("chl"), primary_key=True)
+    title: str
+    description: str = ""
+    metric: str = "sessions"  # sessions | xp | best_score | avg_score
+    target: Optional[float] = None  # optional finish line (e.g. 5 sessions, score 80)
+    scenario_id: Optional[str] = None  # only sessions of this scenario count
+    category: Optional[str] = None  # ...or of this category
+    team: Optional[str] = Field(default=None, index=True)  # None = whole organisation
+    starts_at: datetime
+    ends_at: datetime
+    created_by: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class ChallengeEntry(SQLModel, table=True):
+    challenge_id: str = Field(primary_key=True, foreign_key="challenge.id")
+    user_id: str = Field(primary_key=True, foreign_key="user.id")
+    joined_at: datetime = Field(default_factory=utcnow)

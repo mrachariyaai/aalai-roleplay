@@ -15,6 +15,7 @@ track team skill gaps.
 | Practice library | 9 seed scenarios across sales, service, negotiation, interviews, leadership, healthcare, collections — in English, Hindi and Tamil. Filter by category, difficulty, language. |
 | AI personas | Personality, background, **hidden objections** revealed only when probed well, difficulty-dependent resistance, live **mood** tracking (hostile → convinced), natural end-of-conversation detection. |
 | **Persona library & avatars** | Reusable customer types (angry customer, price-sensitive buyer, sceptical CFO…) linked to any scenario. Each gets a face, uploaded or generated in a 3D-cartoon style. One expression per mood follows the conversation, and the face moves while the persona speaks. **Curveballs** dropped in at random mid-call make every attempt different. |
+| **Engagement** | Practice **streaks** (days in a row, in the organisation's timezone), a **weekly goal** each learner sets, XP and levels, and 17 **badges**: first pass, 7-day streak, comeback, curveball catcher, polyglot, path finisher, champion and more. **Leaderboards** are opt-in, for the week, the month or all time, per team or for everyone. Managers run **challenges** (most roleplays, most XP, best score or best average, optionally for one scenario or category, with an optional target) that learners join, and see a team-habits view with the quietest learners first. |
 | Voice roleplay | Push-to-talk mic → Sarvam STT → OpenAI persona → Sarvam TTS, played back in the persona's voice. Typed input also supported. 11 languages (en/hi/bn/ta/te/kn/ml/mr/gu/pa/od-IN); any scenario can be practised in another language. |
 | **Live voice with barge-in** | Hands-free streaming conversation: the mic streams continuously, the persona answers when you pause, its reply is spoken while it is still being written, and you can **interrupt it mid-sentence just by talking**. Push-to-talk remains available. |
 | Live coach | "Coach hint" whispers a tip + example line (usage is counted in the report). |
@@ -71,6 +72,7 @@ Or `docker compose up --build` (app + PostgreSQL). Browsers allow microphone acc
 | `OPENAI_EVAL_MODEL` | = `OPENAI_MODEL` | Scoring & scenario generation (use a stronger model) |
 | `OPENAI_IMAGE_MODEL` | `gpt-image-2` | Generates persona avatars and their mood expressions |
 | `OPENAI_IMAGE_QUALITY` | `low` | `low`, `medium` or `high`; low is quick and cheap and fine at 512 px |
+| `APP_TIMEZONE` | `Asia/Kolkata` | Day and week boundaries for streaks and weekly goals (weeks start on Monday) |
 | `SARVAM_API_KEY` | – | Enables Sarvam STT/TTS |
 | `SARVAM_STT_MODEL` | `saaras:v3` | Used for REST and streaming STT (`saaras:v4` also works) |
 | `SARVAM_TTS_MODEL` | `bulbul:v3` | Speakers: priya, ritu, neha, kavya, simran, … / shubh, aditya, rahul, amit, rohan, … (old bulbul:v2 names are mapped automatically) |
@@ -283,6 +285,32 @@ anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
   - **After the call:** the twist is hidden while the call runs, then shown on the report, and the evaluation knows
     which twist was thrown.
 
+## Engagement
+
+- **Streaks and goals:**
+  - **Streak:** a streak counts the days in a row with at least one completed roleplay. It stays alive until the end of
+    today, so a learner who practised yesterday still sees it.
+  - **Weekly goal:** learners set it (default 3 roleplays). The goal-weeks count uses the current goal for past weeks too.
+- **XP:** 10 per completed roleplay, plus up to 10 for the score (score ÷ 10) and 5 for passing, plus 25 per badge.
+  Level *n* starts at 50·n·(n−1) XP.
+- **Badges:**
+  - **When:** awarded when a session is scored (or re-scored on review), and checked again whenever the learner opens
+    *Goals & badges*.
+  - **Notification:** each badge triggers one in-app notification.
+  - **Kept:** a badge stays even if a later review lowers the score that earned it.
+- **Leaderboards:**
+  - **Opt-in:** only learners who switch on *Show me on leaderboards* are listed. The switch is audited.
+  - **Ranking:** by XP earned in the period.
+  - **Managers:** the team-habits view (streak, this week against goal, badges, days since last practice) covers the
+    whole team regardless, since managers already see their team's sessions.
+- **Challenges:**
+  - **Who:** a manager's challenge is for their team; an admin's can be for one team or for everyone.
+  - **Length:** up to three months.
+  - **Counting:** every session in the window counts, including ones before joining.
+  - **Winning:** the winner of an ended challenge with at least two people taking part, and no tie at the top, earns
+    the *Champion* badge.
+  - **Notifications:** creating a challenge notifies the team.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -318,6 +346,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `paths`: `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}` (unpublish), `POST /{id}/enroll`, `POST /{id}/assign`, `GET /{id}/progress`
 - `calls`: `POST /` (multipart: recording, transcript file or text), `POST /speakers`, `GET /?scope=mine|team`, `GET /{id}`, `DELETE /{id}`, `POST /{id}/practice`
 - `personas` (managers): `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/avatar/generate?use_upload=`, `POST /{id}/avatar/upload`, `DELETE /{id}/avatar`, `GET /{id}/avatar/{mood}` (public, by unguessable id)
+- `engagement`: `GET|PATCH /me` (weekly goal, leaderboard opt-in), `GET /leaderboard?period=week|month|all&scope=team|org`, `GET /team` (managers), `GET /challenges`, `GET /challenges/{id}`, `POST /challenges` (managers), `DELETE /challenges/{id}`, `POST /challenges/{id}/join`, `POST /challenges/{id}/leave`
 - `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
 - SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 

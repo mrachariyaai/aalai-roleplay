@@ -13,6 +13,7 @@ import Assignments from "./pages/Assignments";
 import Team from "./pages/Team";
 import Builder from "./pages/Builder";
 import Personas from "./pages/Personas";
+import Engagement from "./pages/Engagement";
 import AuditLog from "./pages/AuditLog";
 import Certificates from "./pages/Certificates";
 import Verify from "./pages/Verify";
@@ -45,6 +46,7 @@ function Shell() {
           <NavLink to="/paths">🧭 {t("Learning paths")}</NavLink>
           <NavLink to="/assignments">📌 {t("Assignments")}</NavLink>
           <NavLink to="/progress">📈 {t("My Progress")}</NavLink>
+          <NavLink to="/engagement">🔥 {t("Goals & badges")}</NavLink>
           <NavLink to="/history">🗂️ {t("Session History")}</NavLink>
           <NavLink to="/calls">📞 {t("Real calls")}</NavLink>
           <NavLink to="/certificates">🎓 {t("Certificates")}</NavLink>
@@ -81,6 +83,7 @@ function Shell() {
           <Route path="/session/:id" element={<Roleplay />} />
           <Route path="/report/:id" element={<Report />} />
           <Route path="/progress" element={<Progress />} />
+          <Route path="/engagement" element={<Engagement />} />
           <Route path="/history" element={<History />} />
           <Route path="/assignments" element={<Assignments />} />
           <Route path="/certificates" element={<Certificates />} />

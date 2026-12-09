@@ -5,6 +5,7 @@ import { useApp } from "../context";
 import { useT } from "../i18n";
 import { Badge, Loading, scoreColor } from "../components/ui";
 import PersonaAvatar from "../components/PersonaAvatar";
+import { Engagement, getEngagement } from "../engagement";
 
 export default function Library() {
   const t = useT();
@@ -14,6 +15,8 @@ export default function Library() {
   const [diff, setDiff] = useState("");
   const [lang, setLang] = useState("");
   const [q, setQ] = useState("");
+  const [eng, setEng] = useState<Engagement | null>(null);
+  useEffect(() => { getEngagement().then(setEng).catch(() => {}); }, []);
 
   useEffect(() => {
     const p = new URLSearchParams();
@@ -30,6 +33,11 @@ export default function Library() {
     <>
       <header className="page-head">
         <div><h1>{t("Practice Library")}</h1><p className="muted">{t("Pick a simulation, meet your AI persona, and practise out loud.")}</p></div>
+        {eng && <Link to="/engagement" className="streak-chip" title={t("Goals & badges")}>
+          <span className={eng.streak ? "lit" : ""}>🔥 {eng.streak}</span>
+          <span>📅 {eng.week_sessions}/{eng.goal}</span>
+          <span>⭐ {t("Lv")} {eng.level.level}</span>
+        </Link>}
       </header>
       <div className="filters">
         <input placeholder={t("Search scenarios…")} value={q} onChange={(e) => setQ(e.target.value)} />

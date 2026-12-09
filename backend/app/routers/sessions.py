@@ -18,7 +18,7 @@ from ..models import (Assignment, Certificate, Notification, ReviewComment, Role
                       User, utcnow, LearningPath, Persona)
 from ..responses import ok
 from ..security import current_user
-from ..services import llm, paths, sarvam, scoring, xapi
+from ..services import engagement, llm, paths, sarvam, scoring, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 from ..services.avatars import avatar_versions
@@ -325,6 +325,8 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     issued = issue_if_passed(db, rs, evaluation)
     db.flush()
     path_updates = paths.on_scored(db, user.id, rs.scenario_id)
+    db.flush()
+    new_badges = engagement.award(db, user, rs.id)
     db.commit()
     ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
                      detail=f"score={rs.overall_score}")
@@ -336,6 +338,7 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
         audit.emit(db, f"CERTIFICATE_{action.upper()}", actor=user.id, target=cert.id, session_id=rs.id,
                    detail=f"score={cert.score} level={cert.level}")
         out["certificate"] = {**cert_out(cert, user, s, base), "action": action}
+    out["new_badges"] = new_badges
     out["path_updates"] = []
     for u in path_updates:
         cert = u.pop("_cert", None)

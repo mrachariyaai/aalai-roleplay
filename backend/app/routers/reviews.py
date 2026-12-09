@@ -14,7 +14,7 @@ from ..models import (Assignment, ReviewComment, Role, RoleplaySession, Scenario
                       utcnow)
 from ..responses import ok
 from ..security import current_user, require_role
-from ..services import paths, scoring
+from ..services import engagement, paths, scoring
 from ..services.certificates import resync_scenario_certificate
 from ..services.notify import notify
 from .sessions import _load_owned
@@ -132,6 +132,10 @@ def apply_score(db: Session, rs: RoleplaySession, new_score: float, review: dict
     for u in paths.on_scored(db, rs.user_id, rs.scenario_id):
         u.pop("_cert", None)
         events.append({"type": "path", **u})
+    db.flush()
+    if (learner := db.get(User, rs.user_id)):
+        for b in engagement.award(db, learner, rs.id):
+            events.append({"type": "badge", **b})
     return events
 
 

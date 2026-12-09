@@ -6,6 +6,7 @@ import { useT } from "../i18n";
 import { reportToLms } from "../lms";
 import { Badge, Bar, Card, Delta, LevelBadge, Loading, ScoreRing, Stat, MOOD_EMOJI, unq } from "../components/ui";
 import { CommentBox, CommentThread, ReviewBanner, ReviewData, ReviewPanel } from "../components/Coaching";
+import { BadgeT, Engagement, getEngagement } from "../engagement";
 
 const OUTCOME: Record<string, [string, string]> = {
   achieved: ["Objective achieved", "good"], partially_achieved: ["Partially achieved", "medium"], not_achieved: ["Not achieved", "hard"],
@@ -23,6 +24,9 @@ export default function Report() {
   const loadReview = () => api.get<ReviewData>(`/sessions/${id}/review`).then(setRv).catch(() => {});
   useEffect(() => { api.get<SessionData>(`/sessions/${id}`).then(setS); loadReview(); }, [id]);
   const [sentToLms, setSentToLms] = useState(false);
+  const [eng, setEng] = useState<Engagement | null>(null);
+  useEffect(() => { getEngagement().then(setEng).catch(() => {}); }, [id]);
+  const sessionBadges: BadgeT[] = eng?.badges.filter((b) => b.session_id === id) ?? [];
   useEffect(() => {  // launched from a SCORM package: hand the result back to the LMS
     if (!s?.evaluation || s.learner?.id !== user?.id || s.status !== "COMPLETED") return;
     const sc = s.evaluation.scoring;
@@ -70,6 +74,14 @@ export default function Report() {
       </header>
 
       {rv?.review && <ReviewBanner r={rv.review} />}
+      {eng && (!s.learner || s.learner.id === user?.id) && (sessionBadges.length > 0 || eng.week_sessions > 0) && (
+        <div className="banner eng-banner">
+          <span>🔥 <b>{t("{n}-day streak", { n: eng.streak })}</b></span>
+          <span>📅 {t("{a} of {b} this week", { a: eng.week_sessions, b: eng.goal })}{eng.goal_met ? " ✅" : ""}</span>
+          {sessionBadges.map((b) => <span key={b.key} className="new-badge" title={b.description}>{b.icon} <b>{t("New badge")}:</b> {t(b.title)}</span>)}
+          <Link to="/engagement">{t("Goals & badges")} →</Link>
+        </div>
+      )}
       {s.twist && <div className="banner twist-banner">🎲 <span><b>{t("Curveball in this attempt")}:</b> {s.twist}</span></div>}
       {sentToLms && <div className="banner">📤 {t("Your result has been sent to your learning platform.")}</div>}
       {s.certificate && s.certificate.status === "valid" && mine && (
