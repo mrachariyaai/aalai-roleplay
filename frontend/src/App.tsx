@@ -28,6 +28,8 @@ import PathDetail from "./pages/PathDetail";
 import PathBuilder from "./pages/PathBuilder";
 import Calls from "./pages/Calls";
 import CallReport from "./pages/CallReport";
+import MyData from "./pages/MyData";
+import Privacy from "./pages/Privacy";
 import Bell from "./components/Bell";
 
 function Shell() {
@@ -59,7 +61,9 @@ function Shell() {
           {isMgr && <NavLink to="/personas">🧑‍🎤 {t("Persona library")}</NavLink>}
           {isMgr && <NavLink to="/lms">🔌 {t("LMS Integration")}</NavLink>}
           {user.role === "admin" && <NavLink to="/identity">🪪 {t("Identity & provisioning")}</NavLink>}
+          {user.role === "admin" && <NavLink to="/privacy">🛡️ {t("Data & privacy")}</NavLink>}
           {user.role === "admin" && <NavLink to="/audit">🔐 {t("Audit Log")}</NavLink>}
+          <NavLink to="/my-data">🔒 {t("My data")}</NavLink>
         </nav>
         <div className="sidebar-foot">
           <Bell />
@@ -107,6 +111,8 @@ function Shell() {
           {isMgr && <Route path="/builder/:id" element={<Builder />} />}
           {user.role === "admin" && <Route path="/identity" element={<Identity />} />}
           {user.role === "admin" && <Route path="/audit" element={<AuditLog />} />}
+          {user.role === "admin" && <Route path="/privacy" element={<Privacy />} />}
+          <Route path="/my-data" element={<MyData />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
       </main>

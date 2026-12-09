@@ -56,7 +56,7 @@ export default function CallReport() {
         </div>
         {mine && <div className="row gap">
           <button className="primary" disabled={busy} onClick={practise}>{c.practice_scenario_id ? `▶ ${t("Practise this customer")}` : busy ? t("Creating…") : `🎭 ${t("Turn into a practice roleplay")}`}</button>
-          <button className="ghost" onClick={del}>{t("Delete")}</button></div>}
+          {!c.legal_hold && <button className="ghost" onClick={del}>{t("Delete")}</button>}</div>}
       </header>
       {err && <div className="error">{err}</div>}
 
@@ -96,10 +96,12 @@ export default function CallReport() {
       </div>
 
       {e.better_responses.length > 0 && <Card><h3>✍️ {t("Stronger ways to say it")}</h3>{e.better_responses.map((b, i) => (
-        <div key={i} className="rewrite"><div><small>{t("You said")}</small><p className="said">“{unq(b.original)}”</p></div>
+        <div key={i} className="rewrite">{b.original && <div><small>{t("You said")}</small><p className="said">“{unq(b.original)}”</p></div>}
           <div><small>{t("Try instead")}</small><p className="better">“{unq(b.suggested)}”</p>{b.why && <small className="muted">{b.why}</small>}</div></div>))}</Card>}
 
-      <Card><h3>{t("Transcript")}</h3>{c.turns.map((tn) => {
+      <Card><h3>{t("Transcript")}</h3>
+        {c.transcript_purged_at && <p className="muted purged-note">🗑️ {t("The transcript and quotes were deleted on {date} under your organisation's data-retention policy. Scores are kept.", { date: new Date(c.transcript_purged_at).toLocaleDateString() })}</p>}
+        {c.turns.map((tn) => {
         const km = e.key_moments.find((k) => k.turn === tn.index);
         return (<div key={tn.index} className={`bubble ${tn.speaker} ${km ? `km ${km.type}` : ""}`}>
           <small>{tn.speaker === "learner" ? (mine ? t("You") : c.owner?.name) : t("Customer")}</small><p>{tn.text}</p>

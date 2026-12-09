@@ -1,6 +1,7 @@
 """AALAI Roleplay — AI roleplay simulation platform (OpenAI + Sarvam STT/TTS)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ from sqlmodel import Session
 from .config import settings
 from .db import engine, init_db
 from .routers import (analytics, assignments, auth, calls, certificates, i18n, identity, live, lms, notifications, paths,
-                      personas, engagement, compliance, reviews, saml, scenarios, scim, sessions, sso)
+                      personas, engagement, compliance, privacy, reviews, saml, scenarios, scim, sessions, sso)
 from .seed import seed, seed_compliance, seed_personas
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,7 +30,26 @@ async def lifespan(_: FastAPI):
             seed(db)
             seed_personas(db)
             seed_compliance(db)
+    task = asyncio.create_task(_retention_loop()) if settings.retention_interval_hours > 0 else None
     yield
+    if task:
+        task.cancel()
+
+
+async def _retention_loop() -> None:
+    """Apply the retention policy periodically (first run a minute after start-up)."""
+    from .services.retention import run_purge
+    delay = 60.0
+    while True:
+        await asyncio.sleep(delay)
+        delay = settings.retention_interval_hours * 3600
+        try:
+            with Session(engine) as db:
+                r = run_purge(db, dry_run=False)
+            if any(r["counts"].values()):
+                logging.getLogger("retention").info("retention purge: %s", r["counts"])
+        except Exception:  # noqa: BLE001 - never let the scheduler die
+            logging.getLogger("retention").exception("retention purge failed")
 
 
 app = FastAPI(title="AALAI Roleplay API", version="1.0.0", lifespan=lifespan)
@@ -55,7 +75,8 @@ app.add_exception_handler(scim.ScimError, scim.scim_error_response)  # SCIM clie
 
 for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router,
           certificates.router, lms.router, sso.router, saml.router, identity.router, scim.router,
-          reviews.router, notifications.router, paths.router, calls.router, personas.router, engagement.router, compliance.router):
+          reviews.router, notifications.router, paths.router, calls.router, personas.router, engagement.router, compliance.router,
+          privacy.router):
     app.include_router(r)
 
 

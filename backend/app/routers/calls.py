@@ -17,7 +17,7 @@ from ..models import CallAnalysis, Role, RoleplaySession, Scenario, User
 from ..responses import ok
 from ..security import current_user
 from ..services import calls as svc
-from ..services import llm, sarvam, scoring
+from ..services import llm, retention, sarvam, scoring
 from ..services.metrics import compute_metrics
 from ..services.notify import notify
 
@@ -40,7 +40,8 @@ def call_out(c: CallAnalysis, owner: Optional[User] = None, full: bool = False) 
                          "status": c.status, "error": c.error, "overall_score": c.overall_score,
                          "duration_seconds": c.duration_seconds, "redacted": c.redacted,
                          "rubric_scenario_id": c.rubric_scenario_id, "practice_scenario_id": c.practice_scenario_id,
-                         "created_at": c.created_at.isoformat(), "user_id": c.user_id}
+                         "created_at": c.created_at.isoformat(), "user_id": c.user_id, "legal_hold": c.legal_hold,
+                         "transcript_purged_at": c.transcript_purged_at.isoformat() if c.transcript_purged_at else None}
     if owner:
         d["owner"] = {"id": owner.id, "name": owner.name, "team": owner.team}
     if full:
@@ -179,6 +180,7 @@ async def process(call_id: str, blob: Optional[bytes], suffix: str, raw_text: Op
             notify(db, user.id, "call_ready", f"Your call analysis is ready: {c.title}",
                    f"Score {round(c.overall_score)}/100", f"/calls/{c.id}")
             db.add(c)
+            retention.after_call_analysis(db, c)
             db.commit()
             audit.emit(db, "CALL_ANALYSED", actor=user.id, target=c.id, detail=f"score={c.overall_score} redacted={total}")
         except (ValueError, sarvam.VoiceUnavailable) as e:
@@ -220,6 +222,8 @@ def delete_call(call_id: str, user: User = Depends(current_user), db: Session = 
     c, owner = _load(db, call_id, user)
     if owner.id != user.id and user.role != Role.ADMIN:
         raise HTTPException(403, "Only the owner can delete this call")
+    if c.legal_hold or owner.legal_hold:
+        raise HTTPException(409, {"code": "LEGAL_HOLD", "message": "This call is on legal hold and cannot be deleted"})
     db.delete(c)
     db.commit()
     return ok({"deleted": call_id}, audit_ref=audit.emit(db, "CALL_DELETED", actor=user.id, target=call_id))

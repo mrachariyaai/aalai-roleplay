@@ -73,6 +73,7 @@ export interface SessionData {
   started_at: string; ended_at: string | null; overall_score: number | null; evaluation: Evaluation | null;
   metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean; twist?: string | null; has_twist?: boolean;
   compliance_status?: "pass" | "flagged" | "fail" | null;
+  legal_hold?: boolean; transcript_purged_at?: string | null;
   certificate?: { id: string; code: string; status: string } | null; learner?: { id: string; name: string; team: string };
   scenario?: { id: string; title: string; category: string; difficulty: string; persona_name: string; persona_role: string;
     learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string;

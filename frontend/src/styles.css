@@ -352,3 +352,16 @@ blockquote { margin: .3rem 0; padding: .3rem .7rem; border-left: 3px solid var(-
 .rule-row.required { background: #f0fdf4; } .rule-row.forbidden { background: #fff1f1; }
 .rule-row select { width: auto; } .rule-row .grow { flex: 1; min-width: 180px; }
 .progress-bar .bad-bar { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+
+/* data & privacy */
+.kept-list { list-style: none; padding: 0; margin: 0 0 .8rem; } .kept-list li { padding: .35rem 0; border-bottom: 1px dashed var(--line); }
+.radio-row { display: flex; flex-direction: row; gap: .6rem; align-items: flex-start; padding: .45rem 0; cursor: pointer; color: var(--text, inherit); font-size: .92rem; } .radio-row input { width: auto; margin-top: .25rem; flex: none; }
+.people-search { width: 280px; }
+.retention-table input[type=number] { width: 5.5rem; }
+.nowrap { white-space: nowrap; }
+.row.between { justify-content: space-between; align-items: center; }
+tr.highlight td { background: #fffbeb; }
+.banner.error { background: #fff1f1; border-color: #fecaca; color: #b91c1c; }
+.small-stats { margin-top: .8rem; } .small-stats .stat b, .small-stats b { font-size: 1.1rem; }
+.purged-note { background: #f8fafc; border: 1px dashed var(--line); border-radius: 10px; padding: .6rem .8rem; }
+button.link.danger { background: none; border: none; }
