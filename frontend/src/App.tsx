@@ -14,6 +14,7 @@ import Team from "./pages/Team";
 import Builder from "./pages/Builder";
 import Personas from "./pages/Personas";
 import Engagement from "./pages/Engagement";
+import Compliance from "./pages/Compliance";
 import AuditLog from "./pages/AuditLog";
 import Certificates from "./pages/Certificates";
 import Verify from "./pages/Verify";
@@ -52,6 +53,7 @@ function Shell() {
           <NavLink to="/certificates">🎓 {t("Certificates")}</NavLink>
           {isMgr && <div className="nav-section">{t("Manage")}</div>}
           {isMgr && <NavLink to="/reviews">🧑‍🏫 {t("Review queue")}</NavLink>}
+          {isMgr && <NavLink to="/compliance">⚖️ {t("Compliance")}</NavLink>}
           {isMgr && <NavLink to="/team">👥 {t("Team Analytics")}</NavLink>}
           {isMgr && <NavLink to="/builder">🛠️ {t("Scenario Builder")}</NavLink>}
           {isMgr && <NavLink to="/personas">🧑‍🎤 {t("Persona library")}</NavLink>}
@@ -94,6 +96,7 @@ function Shell() {
           {isMgr && <Route path="/paths/new" element={<PathBuilder />} />}
           {isMgr && <Route path="/paths/:id/edit" element={<PathBuilder />} />}
           {isMgr && <Route path="/reviews" element={<Reviews />} />}
+          {isMgr && <Route path="/compliance" element={<Compliance />} />}
           <Route path="/verify/:code" element={<Verify />} />
           <Route path="/sso/callback" element={<SsoCallback />} />
           <Route path="/lms/launch/:scenarioId" element={<LmsLaunch />} />

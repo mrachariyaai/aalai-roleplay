@@ -79,6 +79,7 @@ class Scenario(SQLModel, table=True):
     private_to: Optional[str] = Field(default=None, index=True)
     persona_id: Optional[str] = Field(default=None, index=True)  # library persona: supplies the avatar
     curveballs_json: str = "[]"  # twists; one may be drawn at random per attempt
+    compliance_json: str = "{}"  # {"framework", "live_alerts", "rules": [...]} — see services/compliance.py
 
     @property
     def curveballs(self) -> list[str]:
@@ -86,6 +87,14 @@ class Scenario(SQLModel, table=True):
             return [str(x) for x in json.loads(self.curveballs_json or "[]") if str(x).strip()]
         except json.JSONDecodeError:
             return []
+
+    @property
+    def compliance(self) -> dict:
+        try:
+            c = json.loads(getattr(self, "compliance_json", None) or "{}")
+            return c if isinstance(c, dict) else {}
+        except json.JSONDecodeError:
+            return {}
 
     @property
     def rubric(self) -> list[dict[str, Any]]:
@@ -111,6 +120,7 @@ class RoleplaySession(SQLModel, table=True):
     focus: Optional[str] = None  # competency the learner chose to practise this attempt
     code_mix: bool = False  # learner speaks code-mixed (e.g. Hinglish) -> codemix transcription
     curveball: Optional[str] = None  # twist drawn for this attempt (revealed in the report)
+    compliance_status: Optional[str] = Field(default=None, index=True)  # pass | flagged | fail (compliance scenarios only)
     started_at: datetime = Field(default_factory=utcnow)
     ended_at: Optional[datetime] = None
     overall_score: Optional[float] = None

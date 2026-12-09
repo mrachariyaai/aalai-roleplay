@@ -15,6 +15,7 @@ export type LiveMsg =
   | { type: "interrupt"; epoch: number; source: string }
   | { type: "persona_done"; epoch: number; text: string; mood?: string; interrupted?: boolean;
       conversation_over?: boolean; limit_reached?: boolean; tts?: string; first_audio_ms?: number | null }
+  | { type: "compliance_alert"; alerts: import("./api").ComplianceAlert[] }
   | { type: "error"; code: string; message: string };
 
 export interface LiveCallbacks {

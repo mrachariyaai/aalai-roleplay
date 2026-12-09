@@ -6,6 +6,7 @@ import { useApp } from "../context";
 import { useT } from "../i18n";
 import { Badge, Card } from "../components/ui";
 import PersonaAvatar from "../components/PersonaAvatar";
+import { RulesEditor } from "../components/Compliance";
 import { Persona } from "./Personas";
 
 type Draft = Omit<Scenario, "id" | "category_label" | "language_label" | "stats"> & { id?: string };
@@ -14,7 +15,7 @@ const EMPTY: Draft = {
   title: "", category: "sales", difficulty: "medium", language: "en-IN", description: "", learner_role: "", learner_objective: "",
   persona_name: "", persona_role: "", persona_personality: "", persona_background: "", persona_hidden_goals: "", opening_line: "",
   voice_speaker: "priya", voice_pace: 1, rubric: [{ name: "Communication", description: "Clarity, empathy and structure", weight: 1 }],
-  max_turns: 20, duration_minutes: 10, tags: "", is_published: true, persona_id: null, curveballs: [],
+  max_turns: 20, duration_minutes: 10, tags: "", is_published: true, persona_id: null, curveballs: [], compliance: null,
 };
 
 export default function Builder() {
@@ -143,6 +144,9 @@ export default function Builder() {
             <label>Duration (min)<input type="number" min={1} max={60} value={d.duration_minutes} onChange={(e) => set("duration_minutes", +e.target.value)} /></label>
             {input("tags", "Tags (comma separated)")}
           </div>
+          <h3>⚖️ {t("Compliance rules")}</h3>
+          <p className="muted"><small>{t("For regulated conversations (collections, insurance, pharma…): what the learner must say and must never say. A broken critical rule fails the attempt automatically and flags it to the manager.")}</small></p>
+          <RulesEditor value={d.compliance} onChange={(v) => set("compliance", v)} />
           <h3>{t("Curveballs")}</h3>
           <p className="muted"><small>{t("One is picked at random for each attempt (plus the linked persona's own), so repeat attempts play out differently. The learner sees which one it was after the call.")}</small></p>
           <ul className="curveballs">

@@ -61,6 +61,7 @@ export default function Library() {
                 <Badge>{t(s.category_label)}</Badge>
                 <Badge tone={s.difficulty}>{t(s.difficulty)}</Badge>
                 <Badge tone="lang">{s.language_label}</Badge>
+                {s.compliance && <Badge tone="hard">⚖️ {t("Compliance")}</Badge>}
               </div>
               <h3>{s.title}</h3>
               <p className="muted clamp">{s.description}</p>

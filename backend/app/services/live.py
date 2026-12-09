@@ -180,6 +180,9 @@ class LiveConversation:
         audio_ms, self.speech_ms = self.speech_ms or None, 0
         learner_turns = self._store_learner(text, audio_ms)
         await self.send({"type": "learner_final", "text": text, "turns_used": learner_turns})
+        from .compliance import live_alerts
+        if (alerts := live_alerts(self.scenario, text)):
+            await self.send({"type": "compliance_alert", "alerts": alerts})
         self.persona_task = asyncio.create_task(self._respond(learner_turns, time.monotonic()))
 
     # ------------------------------------------------------------------ barge-in

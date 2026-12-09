@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, SessionData, Turn, TurnResult } from "../api";
+import { api, ApiError, ComplianceAlert, SessionData, Turn, TurnResult } from "../api";
 import { browserRecognizer, Recorder, speak, stopSpeaking } from "../audio";
 import { LiveMsg, LiveVoice } from "../live";
 import { useApp } from "../context";
@@ -25,6 +25,13 @@ export default function Roleplay() {
   const [text, setText] = useState("");
   const [partial, setPartial] = useState("");
   const [hint, setHint] = useState<{ tip: string; example: string } | null>(null);
+  const [alerts, setAlerts] = useState<ComplianceAlert[]>([]);
+  const alertTimer = useRef<number>();
+  const showAlerts = (a: ComplianceAlert[]) => {  // stable: only touches a setter and a ref
+    setAlerts(a);
+    window.clearTimeout(alertTimer.current);
+    alertTimer.current = window.setTimeout(() => setAlerts([]), 10000);
+  };
   const [over, setOver] = useState(false);
   const [err, setErr] = useState("");
   const [elapsed, setElapsed] = useState(0);
@@ -79,6 +86,9 @@ export default function Roleplay() {
         break;
       case "transcript":
         setPartial(m.text);
+        break;
+      case "compliance_alert":
+        showAlerts(m.alerts);
         break;
       case "learner_final":
         setPartial("");
@@ -155,6 +165,7 @@ export default function Roleplay() {
   const timeLeft = sc.duration_minutes * 60 - elapsed;
 
   const handleResult = async (r: TurnResult) => {
+    if (r.compliance_alerts?.length) showAlerts(r.compliance_alerts);
     if (r.no_speech || !r.reply) { setErr(tr("We didn't catch that — please try again, a little closer to the mic.")); setPhase("idle"); return; }
     setTurns((ts) => [...ts, { id: Date.now(), speaker: "learner", text: r.learner_text }, { id: Date.now() + 1, speaker: "persona", text: r.reply!, mood: r.mood }]);
     setMood(r.mood ?? "neutral");
@@ -287,6 +298,13 @@ export default function Roleplay() {
         )}
         {mode === "live" && !liveOn && !over && <p className="muted center-text">{tr("Tap 🎧 to start. Talk naturally — the persona answers when you pause, and you can interrupt it any time. Headphones recommended.")}</p>}
 
+        {alerts.length > 0 && (
+          <div className="compliance-alert" role="alert">
+            <strong>⚖️ {tr("Compliance warning")}</strong>
+            {alerts.map((a) => <div key={a.rule_id}>“{a.phrase}” — {a.text}{a.severity === "critical" ? ` (${tr("automatic fail")})` : ""}</div>)}
+            <small>{tr("Correct yourself now: the final check looks at the whole call.")}</small>
+          </div>
+        )}
         <form className="text-input" onSubmit={onSubmit}>
           <input placeholder={tr("…or type your reply")} value={text} onChange={(e) => setText(e.target.value)} disabled={busy || phase === "recording" || over || (mode === "live" && !liveOn)} />
           <button className="primary" disabled={!text.trim() || busy || over || (mode === "live" && !liveOn)}>{tr("Send")}</button>

@@ -14,7 +14,7 @@ from ..models import (Assignment, ReviewComment, Role, RoleplaySession, Scenario
                       utcnow)
 from ..responses import ok
 from ..security import current_user, require_role
-from ..services import engagement, paths, scoring
+from ..services import compliance, engagement, paths, scoring
 from ..services.certificates import resync_scenario_certificate
 from ..services.notify import notify
 from .sessions import _load_owned
@@ -108,13 +108,21 @@ class ReviewIn(BaseModel):
     reason: str = Field(default="", max_length=1000)
 
 
+def _ai_score(rs: RoleplaySession) -> float:
+    """The AI's score before any compliance cap (the cap is re-applied to whatever the reviewer settles on)."""
+    sc = (json.loads(rs.evaluation_json or "{}").get("scoring") or {})
+    return float(sc.get("uncapped_overall", rs.overall_score or 0))
+
+
 def apply_score(db: Session, rs: RoleplaySession, new_score: float, review: dict[str, Any]) -> list[dict[str, Any]]:
     """Set the session's final score and propagate it: level/pass, assignment, certificate, learning paths."""
     ev = json.loads(rs.evaluation_json or "{}")
     sc = ev.setdefault("scoring", {})
     pass_mark = int(sc.get("pass_mark") or scoring.DEFAULT_PASS_MARK)
     new_score = round(float(new_score), 1)
-    sc.update({"overall": new_score, "level": scoring.level_for(new_score), "passed": new_score >= pass_mark})
+    sc.update({"overall": new_score, "uncapped_overall": new_score, "pass_mark": pass_mark})
+    compliance.apply_to_scoring(sc, ev.get("compliance"))  # a broken critical rule still fails the attempt
+    new_score = sc["overall"]
     ev["overall_score"] = new_score
     ev["review"] = review
     rs.overall_score = new_score
@@ -149,7 +157,7 @@ def put_review(session_id: str, body: ReviewIn, user: User = Depends(require_rol
     if rs.status != "COMPLETED" or rs.overall_score is None:
         raise HTTPException(409, "Only completed sessions can be reviewed")
     r = db.get(SessionReview, rs.id)
-    ai_score = r.ai_score if r else rs.overall_score
+    ai_score = r.ai_score if r else _ai_score(rs)
     if body.adjusted_score is not None and round(body.adjusted_score, 1) != round(ai_score, 1) and not body.reason.strip():
         raise HTTPException(400, {"code": "REASON_REQUIRED", "message": "Give a reason when you change the AI score."})
     if r is None:

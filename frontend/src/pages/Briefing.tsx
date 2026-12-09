@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { useApp } from "../context";
 import { Badge, Card, Loading } from "../components/ui";
 import PersonaAvatar from "../components/PersonaAvatar";
+import { RulesCard } from "../components/Compliance";
 
 export default function Briefing() {
   const { id } = useParams();
@@ -55,6 +56,7 @@ export default function Briefing() {
           <p>{s.learner_objective}</p>
           <h3>{t("How you'll be scored")}</h3>
           <ul className="rubric">{s.rubric.map((r) => <li key={r.name}><b>{r.name}</b> <small>×{r.weight}</small><br /><span className="muted">{r.description}</span></li>)}</ul>
+          {s.compliance && <RulesCard cfg={s.compliance} />}
         </Card>
         <Card>
           <div className="persona-big">

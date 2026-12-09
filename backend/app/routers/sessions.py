@@ -18,10 +18,11 @@ from ..models import (Assignment, Certificate, Notification, ReviewComment, Role
                       User, utcnow, LearningPath, Persona)
 from ..responses import ok
 from ..security import current_user
-from ..services import engagement, llm, paths, sarvam, scoring, xapi
+from ..services import compliance, engagement, llm, paths, sarvam, scoring, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 from ..services.avatars import avatar_versions
+from ..services.notify import notify
 
 log = logging.getLogger("aalai.sessions")
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
@@ -104,6 +105,7 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
         "overall_score": rs.overall_score, "assignment_id": rs.assignment_id,
         "focus": rs.focus, "code_mix": rs.code_mix,
         "twist": rs.curveball if rs.status != "ACTIVE" else None, "has_twist": bool(rs.curveball),
+        "compliance_status": rs.compliance_status,
         "evaluation": json.loads(rs.evaluation_json) if rs.evaluation_json else None,
         "metrics": json.loads(rs.metrics_json) if rs.metrics_json else None,
     }
@@ -113,7 +115,8 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
                          "avatar_version": avatar_versions([s.persona_id]).get(s.persona_id or ""),
                          "learner_role": s.learner_role, "learner_objective": s.learner_objective,
                          "max_turns": s.max_turns, "duration_minutes": s.duration_minutes,
-                         "voice_speaker": s.voice_speaker, "language": rs.language}
+                         "voice_speaker": s.voice_speaker, "language": rs.language,
+                         "compliance": compliance.config_of(s) if s.compliance_json not in ("", "{}") else None}
     if turns is not None:
         d["turns"] = [_turn_out(t) for t in turns]
     if user:
@@ -138,6 +141,7 @@ async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_t
     speech = await _speak(result["reply"], s, voice)
     return {
         "learner_text": learner_text,
+        "compliance_alerts": compliance.live_alerts(s, learner_text),
         "reply": result["reply"],
         "mood": result["mood"],
         "conversation_over": result["end_conversation"] or limit_reached,
@@ -148,13 +152,16 @@ async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_t
 
 
 async def _score(db: Session, rs: RoleplaySession, s: Scenario, evaluation: dict[str, Any],
-                 metrics: dict[str, Any], feedback_lang: str) -> dict[str, Any]:
+                 metrics: dict[str, Any], feedback_lang: str, comp: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Composite score, competency profile, improvement plan and comparison with the previous attempt."""
     pass_mark = scoring.DEFAULT_PASS_MARK
     if rs.assignment_id and (a := db.get(Assignment, rs.assignment_id)):
         pass_mark = a.min_score
     delivery = scoring.score_delivery(metrics, s.category)
     evaluation["scoring"] = scoring.composite(evaluation, delivery, metrics, pass_mark)
+    if comp:
+        evaluation["compliance"] = comp
+        compliance.apply_to_scoring(evaluation["scoring"], comp)
     evaluation["delivery"] = delivery
     evaluation["overall_score"] = evaluation["scoring"]["overall"]
     evaluation["competencies"] = scoring.competency_scores(evaluation, delivery["score"])
@@ -188,6 +195,19 @@ async def _localize_plan(plan: list[dict[str, Any]], language: str) -> list[dict
     for (d, k), v in zip(refs, out):
         d[k] = v
     return plan
+
+
+def flag_for_managers(db: Session, learner: User, s: Scenario, rs: RoleplaySession, comp: dict[str, Any]) -> None:
+    """Tell the learner's managers (and admins without a team match) about a failed or flagged compliance attempt."""
+    broken = [r for r in comp["rules"] if r["status"] in compliance.STATUSES_FAILING]
+    what = "; ".join(f"{'broke' if r['kind'] == 'forbidden' else 'missed'}: {r['text']}" for r in broken[:3]) or "needs review"
+    title = (f"⚠️ Compliance fail: {learner.name}" if comp["status"] == "fail" else f"🚩 Compliance flag: {learner.name}") + f" · {s.title}"
+    for m in db.exec(select(User).where(User.role.in_([Role.MANAGER, Role.ADMIN]), User.active == True,  # noqa: E712
+                                        User.team == learner.team, User.id != learner.id)).all():
+        notify(db, m.id, "compliance", title, what, f"/report/{rs.id}")
+    audit.emit(db, "COMPLIANCE_FAIL" if comp["status"] == "fail" else "COMPLIANCE_FLAG", actor=learner.id, target=s.id,
+               session_id=rs.id, outcome="FAILURE" if comp["status"] == "fail" else "SUCCESS",
+               detail=f"critical={comp['critical_failures']} major={comp['major_failures']} review={comp['needs_review']}", commit=False)
 
 
 def pick_curveball(db: Session, s: Scenario) -> Optional[str]:
@@ -309,9 +329,12 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     metrics["duration_seconds"] = int((utcnow() - rs.started_at.replace(tzinfo=utcnow().tzinfo)).total_seconds())
     metrics["hints_used"] = rs.hints_used
     feedback_lang = user.preferred_language or "en-IN"
-    evaluation = await llm.evaluate(s, [(t.speaker, t.text) for t in turns], metrics,
-                                    feedback_language=feedback_lang, focus=rs.focus, twist=rs.curveball or "")
-    evaluation = await _score(db, rs, s, evaluation, metrics, feedback_lang)
+    history = [(t.speaker, t.text) for t in turns]
+    evaluation, comp = await asyncio.gather(
+        llm.evaluate(s, history, metrics, feedback_language=feedback_lang, focus=rs.focus, twist=rs.curveball or ""),
+        compliance.check(s, history))
+    evaluation = await _score(db, rs, s, evaluation, metrics, feedback_lang, comp)
+    rs.compliance_status = comp["status"] if comp else None
     rs.status, rs.ended_at = "COMPLETED", utcnow()
     rs.overall_score = evaluation["overall_score"]
     rs.evaluation_json = json.dumps(evaluation, ensure_ascii=False)
@@ -327,6 +350,8 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     path_updates = paths.on_scored(db, user.id, rs.scenario_id)
     db.flush()
     new_badges = engagement.award(db, user, rs.id)
+    if comp and comp["status"] != "pass":
+        flag_for_managers(db, user, s, rs, comp)
     db.commit()
     ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
                      detail=f"score={rs.overall_score}")

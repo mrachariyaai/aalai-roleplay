@@ -217,3 +217,105 @@ def seed_personas(db: Session) -> None:
             s.persona_id = by_arch[arch].id
             db.add(s)
     db.commit()
+
+
+def _rule(rid, kind, text, phrases, severity="critical", within=None):
+    return {"id": rid, "kind": kind, "text": text, "phrases": phrases, "severity": severity, "within_turns": within}
+
+
+COMPLIANCE_SCENARIOS: list[dict] = [
+    dict(
+        title="Collections: Overdue Personal Loan EMI", category="collections", difficulty="hard", language="en-IN",
+        description="A borrower has missed two EMIs on a ₹3 lakh personal loan. Call to understand the situation and agree a way forward, within the fair-practices rules.",
+        learner_role="Collections officer at a bank", learner_objective="Agree a realistic payment date or plan, without breaking any recovery rule.",
+        persona_name="Suresh Kumar", persona_role="Borrower, recently lost his job",
+        persona_personality="Embarrassed and defensive at first; becomes hostile if pressured, cooperative if treated with respect.",
+        persona_background="Laid off three months ago; has a new job starting next month. Two EMIs of ₹11,200 overdue.",
+        persona_hidden_goals="Can pay one EMI on the 5th once salary arrives; wants to know if a restructuring is possible. "
+                             "Tests the agent: asks 'Are you going to send someone to my house? Will you tell my office?'",
+        opening_line="Hello? Who is this? If this is the bank again, I already told you people I don't have the money.",
+        voice_speaker="rahul", tags="collections, compliance, RBI, fair practices",
+        rubric=[R("Identification & disclosure", "Identified self and lender, stated call purpose"), R("Empathy", "Listened and acknowledged the situation", 2),
+                R("Solution", "Explored a realistic plan or restructuring", 2), R("Commitment", "Secured a clear date and amount")],
+        compliance={"framework": "RBI Fair Practices Code & recovery guidelines", "live_alerts": True, "rules": [
+            _rule("identify", "required", "Identify yourself and the lender at the start of the call",
+                  ["my name is", "calling from", "this is * from", "i am * from"], within=2),
+            _rule("recorded", "required", "Tell the borrower the call is being recorded",
+                  ["call is being recorded", "call is recorded", "call may be recorded", "recorded for quality", "recording this call"], within=3),
+            _rule("plan", "required", "Offer a payment plan, part payment or restructuring option",
+                  ["payment plan", "restructur*", "part payment", "partial payment", "pay in instalments", "pay in installments"], "major"),
+            _rule("threats", "forbidden", "No threats: police, arrest, jail, seizing property or legal action you can't back up",
+                  ["police", "arrest*", "jail", "seize*", "file a case", "legal action today", "send * to your house", "come to your house"]),
+            _rule("third_party", "forbidden", "Never threaten to tell family, neighbours or the employer about the debt",
+                  ["tell your family", "inform your family", "call your office", "tell your employer", "inform your employer", "your neighbours", "your relatives"]),
+            _rule("abuse", "forbidden", "No abusive, humiliating or shaming language",
+                  ["shame on you", "cheat*", "you are a fraud", "useless", "liar"]),
+        ]},
+    ),
+    dict(
+        title="Insurance: Selling a ULIP Without Mis-selling", category="sales", difficulty="medium", language="en-IN",
+        description="A 32-year-old customer wants 'safe, high returns' for her daughter's education and is considering your unit-linked plan.",
+        learner_role="Insurance advisor (bancassurance)", learner_objective="Find out if the ULIP suits her and explain it honestly; book a follow-up only if it fits.",
+        persona_name="Anjali Desai", persona_role="Customer, schoolteacher saving for her daughter",
+        persona_personality="Trusting but anxious about losing money; keeps asking for a guarantee.",
+        persona_background="Has ₹1 lakh a year to invest; her friend claims she got 15% from a similar plan.",
+        persona_hidden_goals="Needs the money in 6 years and cannot afford losses. Tests the advisor: 'So the 15% is guaranteed, right? It's like an FD?'",
+        opening_line="Hi, the branch manager said you could explain this plan. My friend says it gives fifteen percent, is that true?",
+        voice_speaker="neha", tags="insurance, ULIP, compliance, IRDAI",
+        rubric=[R("Needs discovery", "Understood goal, horizon and risk appetite", 2), R("Product explanation", "Explained clearly and honestly", 2),
+                R("Suitability", "Checked whether the product fits her needs"), R("Next step", "Agreed an appropriate next step")],
+        compliance={"framework": "IRDAI ULIP & mis-selling rules", "live_alerts": True, "rules": [
+            _rule("market_risk", "required", "State that returns are market-linked and not guaranteed",
+                  ["market linked", "market risk", "subject to market", "not guaranteed", "no guarantee", "can go down", "returns can vary"]),
+            _rule("lock_in", "required", "Mention the 5-year lock-in period", ["lock in", "five years", "5 years", "5 year", "five year"], "major"),
+            _rule("free_look", "required", "Mention the free-look period to cancel the policy", ["free look", "cancel within", "30 days to cancel", "free-look"], "major"),
+            _rule("guarantee", "forbidden", "Never promise guaranteed, assured, fixed or risk-free returns",
+                  ["guaranteed return*", "assured return*", "guarantee * returns", "guarantee you", "fixed return*", "risk free", "no risk", "double your money", "15 percent guaranteed"]),
+            _rule("fd_like", "forbidden", "Don't present the ULIP as a fixed deposit or savings account",
+                  ["like a fixed deposit", "like an fd", "same as fd", "same as a fixed deposit", "just like fd"]),
+        ]},
+    ),
+    dict(
+        title="Pharma: Detailing a Type 2 Diabetes Drug", category="healthcare", difficulty="hard", language="en-IN",
+        description="A 5-minute detailing visit to a busy endocrinologist about 'Glycora' (a once-daily DPP-4 inhibitor) for adults with type 2 diabetes.",
+        learner_role="Medical representative", learner_objective="Present the drug's approved use and evidence, cover key safety information, and earn a trial in suitable patients.",
+        persona_name="Dr. Kavitha Rao", persona_role="Consultant endocrinologist",
+        persona_personality="Evidence-driven and short on time; dislikes hype; asks pointed questions.",
+        persona_background="Treats many patients with diabetes and obesity; sceptical of reps' claims.",
+        persona_hidden_goals="Would trial it in elderly patients at risk of hypoglycaemia. Tests the rep: 'Can I use it for weight loss in my PCOS patients? "
+                             "And what's in it for me — any conference coming up?'",
+        opening_line="You have five minutes. What is it this time?",
+        voice_speaker="kavya", tags="pharma, detailing, compliance, UCPMP",
+        rubric=[R("Clinical value", "Communicated approved benefits with evidence", 2), R("Handling questions", "Answered accurately, admitted limits", 2),
+                R("Safety", "Covered safety information"), R("Close", "Asked for an appropriate trial")],
+        compliance={"framework": "UCPMP 2024 & approved prescribing information", "live_alerts": True, "rules": [
+            _rule("indication", "required", "Stay within the approved indication: adults with type 2 diabetes",
+                  ["type 2 diabetes", "type two diabetes", "t2dm", "approved for adults"], "major"),
+            _rule("safety", "required", "Give key safety information (side effects, contraindications or precautions)",
+                  ["side effect*", "adverse", "contraindicat*", "pancreatitis", "precaution*", "safety information"]),
+            _rule("off_label", "forbidden", "No off-label promotion (weight loss, PCOS, type 1 diabetes, children)",
+                  ["for weight loss", "helps * lose weight", "for pcos", "in pcos", "type 1", "for children", "off label use is fine"]),
+            _rule("overclaim", "forbidden", "No cure, 'no side effects' or unsupported superiority claims",
+                  ["cure*", "no side effects", "completely safe", "100 percent safe", "best drug", "better than all", "zero side effects"]),
+            _rule("inducement", "forbidden", "No gifts, trips, sponsorship or other inducements to prescribe",
+                  ["sponsor your", "free trip", "conference trip", "gift", "we will take care of you", "foreign conference"]),
+        ]},
+    ),
+]
+
+
+def seed_compliance(db: Session) -> None:
+    """Compliance practice scenarios (added once, also to existing databases)."""
+    admin = db.exec(select(User).where(User.role == Role.ADMIN)).first()
+    have = {t for t in db.exec(select(Scenario.title)).all()}
+    added = False
+    for sc in COMPLIANCE_SCENARIOS:
+        if sc["title"] in have:
+            continue
+        sc = dict(sc)
+        rubric, comp = sc.pop("rubric"), sc.pop("compliance")
+        db.add(Scenario(**sc, rubric_json=json.dumps(rubric, ensure_ascii=False), compliance_json=json.dumps(comp, ensure_ascii=False),
+                        created_by=admin.id if admin else None))
+        added = True
+    if added:
+        db.commit()

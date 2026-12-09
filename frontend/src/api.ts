@@ -9,8 +9,23 @@ export interface Scenario {
   persona_hidden_goals: string; opening_line: string; voice_speaker: string; voice_pace: number;
   rubric: RubricItem[]; max_turns: number; duration_minutes: number; tags: string; is_published: boolean;
   persona_id?: string | null; avatar_version?: number | null; curveballs: string[];
+  compliance?: ComplianceConfig | null;
   stats?: { attempts: number; best_score: number | null };
 }
+export interface ComplianceRule {
+  id: string; kind: "required" | "forbidden"; text: string; phrases: string[]; severity: "critical" | "major"; within_turns: number | null;
+}
+export interface ComplianceConfig { framework: string; live_alerts: boolean; rules: ComplianceRule[] }
+export interface ComplianceFinding {
+  id: string; kind: "required" | "forbidden"; text: string; severity: "critical" | "major"; within_turns: number | null;
+  status: "met" | "missed" | "ok" | "violated" | "review"; turn: number | null; quote: string; source: string | null;
+  explanation: string; matched?: string; dismissed?: boolean; decision?: { action: string; by: string; reason: string; at: string };
+}
+export interface ComplianceResult {
+  status: "pass" | "flagged" | "fail"; rules: ComplianceFinding[]; critical_failures: number; major_failures: number;
+  needs_review: number; framework: string;
+}
+export interface ComplianceAlert { rule_id: string; text: string; phrase: string; severity: string }
 export interface Turn { id: number; speaker: "learner" | "persona"; text: string; mood?: string | null; audio_ms?: number | null }
 export interface Criterion { name: string; weight: number; score: number; evidence: string; feedback: string; competency?: string }
 export interface Technique { name: string; how: string }
@@ -45,6 +60,7 @@ export interface Evaluation {
   scoring?: Scoring; delivery?: { score: number; components: DeliveryComponent[] };
   competencies?: Record<string, number>; improvement_plan?: PlanItem[]; comparison?: Comparison | null;
   focus?: string | null; feedback_language?: string;
+  compliance?: ComplianceResult | null;
   review?: { reviewer: string; ai_score: number; adjusted_score: number | null; reason: string; summary: string };
 }
 export interface Metrics {
@@ -56,14 +72,16 @@ export interface SessionData {
   id: string; scenario_id: string; status: string; language: string; persona_mood: string; hints_used: number;
   started_at: string; ended_at: string | null; overall_score: number | null; evaluation: Evaluation | null;
   metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean; twist?: string | null; has_twist?: boolean;
+  compliance_status?: "pass" | "flagged" | "fail" | null;
   certificate?: { id: string; code: string; status: string } | null; learner?: { id: string; name: string; team: string };
   scenario?: { id: string; title: string; category: string; difficulty: string; persona_name: string; persona_role: string;
     learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string;
-    persona_id?: string | null; avatar_version?: number | null };
+    persona_id?: string | null; avatar_version?: number | null; compliance?: ComplianceConfig | null };
 }
 export interface TurnResult {
   learner_text: string; reply: string | null; mood?: string; conversation_over?: boolean; limit_reached?: boolean;
   audios?: string[]; tts?: "sarvam" | "browser" | "none"; no_speech?: boolean; turns_used?: number;
+  compliance_alerts?: ComplianceAlert[];
 }
 export interface Meta {
   categories: Record<string, string>; languages: Record<string, string>; speakers: Record<string, string>;

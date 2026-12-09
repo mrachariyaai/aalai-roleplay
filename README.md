@@ -16,6 +16,7 @@ track team skill gaps.
 | AI personas | Personality, background, **hidden objections** revealed only when probed well, difficulty-dependent resistance, live **mood** tracking (hostile → convinced), natural end-of-conversation detection. |
 | **Persona library & avatars** | Reusable customer types (angry customer, price-sensitive buyer, sceptical CFO…) linked to any scenario. Each gets a face, uploaded or generated in a 3D-cartoon style. One expression per mood follows the conversation, and the face moves while the persona speaks. **Curveballs** dropped in at random mid-call make every attempt different. |
 | **Engagement** | Practice **streaks** (days in a row, in the organisation's timezone), a **weekly goal** each learner sets, XP and levels, and 17 **badges**: first pass, 7-day streak, comeback, curveball catcher, polyglot, path finisher, champion and more. **Leaderboards** are opt-in, for the week, the month or all time, per team or for everyone. Managers run **challenges** (most roleplays, most XP, best score or best average, optionally for one scenario or category, with an optional target) that learners join, and see a team-habits view with the quietest learners first. |
+| **Compliance scenarios** | Mandatory phrases and forbidden claims per scenario (seeded: RBI collections, IRDAI ULIP selling, pharma detailing under UCPMP). Exact phrase matching plus an AI auditor that catches paraphrases and code-mixed speech, counting only quotes it can find in the transcript. A broken critical rule fails the attempt automatically and flags it to the manager. Live in-call warnings, manager dismiss/confirm with reasons, and a compliance dashboard with an audit CSV. |
 | Voice roleplay | Push-to-talk mic → Sarvam STT → OpenAI persona → Sarvam TTS, played back in the persona's voice. Typed input also supported. 11 languages (en/hi/bn/ta/te/kn/ml/mr/gu/pa/od-IN); any scenario can be practised in another language. |
 | **Live voice with barge-in** | Hands-free streaming conversation: the mic streams continuously, the persona answers when you pause, its reply is spoken while it is still being written, and you can **interrupt it mid-sentence just by talking**. Push-to-talk remains available. |
 | Live coach | "Coach hint" whispers a tip + example line (usage is counted in the report). |
@@ -311,6 +312,38 @@ anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
     the *Champion* badge.
   - **Notifications:** creating a challenge notifies the team.
 
+## Compliance scenarios
+
+- **Rules:** add them in the Scenario Builder under *Compliance rules*.
+  - **Kind:** *must say/do* (e.g. "tell the customer the call is recorded") or *must never say* (e.g. "guaranteed
+    returns").
+  - **Fields:** example phrases, a severity, and, for mandatory rules, an optional window ("within the first 2 turns").
+  - **Phrase syntax:** `*` alone matches a gap of up to four words; a word ending in `*` matches any ending
+    (`guarantee* * return*`). Matching ignores case and punctuation and works in every script.
+  - **Seeded scenarios:** *Collections: Overdue Personal Loan EMI* (RBI fair practices), *Insurance: Selling a ULIP
+    Without Mis-selling* (IRDAI) and *Pharma: Detailing a Type 2 Diabetes Drug* (UCPMP). Each persona tries to bait the
+    learner into a breach.
+- **Checking:**
+  1. **Phrase matches** are conclusive.
+  2. **AI auditor:** with `OPENAI_API_KEY`, it checks every rule a phrase didn't settle, so paraphrases and Hinglish
+     count. A finding only counts if its quote can be found in the trainee's own turns; otherwise it is marked *needs
+     review*.
+  3. **Timing:** a mandatory line said after its window is *missed (too late)*.
+  4. **Without a key:** mandatory rules that have no phrases are sent for review.
+- **Result:**
+  - **Status:** `pass`, `flagged` (major breach or something to review) or `fail` (a critical breach).
+  - **On a fail:** the score is capped below the pass mark, so no certificate, assignment pass or path step comes from
+    it.
+  - **Manager reviews:** a review can't lift the cap while a critical breach stands.
+  - **Notifications:** the learner's managers are notified and the event is audited.
+- **During the call:** with *Warn the learner during the call* on, a forbidden phrase raises an in-call warning (typed,
+  push-to-talk and live voice).
+- **Review:**
+  - **On the report:** managers can *dismiss* a finding (a reason is required), *confirm* one awaiting review, or undo.
+    The status and score are recomputed and the learner is told.
+  - **Dashboard:** **Compliance** shows breach rate per rule, results by learner and every flagged attempt.
+  - **Export:** *Audit CSV* exports one line per rule per session, with verdict, evidence, source and reviewer note.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -347,6 +380,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `calls`: `POST /` (multipart: recording, transcript file or text), `POST /speakers`, `GET /?scope=mine|team`, `GET /{id}`, `DELETE /{id}`, `POST /{id}/practice`
 - `personas` (managers): `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/avatar/generate?use_upload=`, `POST /{id}/avatar/upload`, `DELETE /{id}/avatar`, `GET /{id}/avatar/{mood}` (public, by unguessable id)
 - `engagement`: `GET|PATCH /me` (weekly goal, leaderboard opt-in), `GET /leaderboard?period=week|month|all&scope=team|org`, `GET /team` (managers), `GET /challenges`, `GET /challenges/{id}`, `POST /challenges` (managers), `DELETE /challenges/{id}`, `POST /challenges/{id}/join`, `POST /challenges/{id}/leave`
+- `compliance` (managers): `GET /overview?days=`, `GET /sessions?status=pass|flagged|fail`, `GET /export.csv`, `POST /sessions/{id}/rules/{rule_id}` (`dismiss` / `confirm` / `restore`)
 - `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
 - SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 

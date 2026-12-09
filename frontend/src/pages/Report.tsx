@@ -7,6 +7,7 @@ import { reportToLms } from "../lms";
 import { Badge, Bar, Card, Delta, LevelBadge, Loading, ScoreRing, Stat, MOOD_EMOJI, unq } from "../components/ui";
 import { CommentBox, CommentThread, ReviewBanner, ReviewData, ReviewPanel } from "../components/Coaching";
 import { BadgeT, Engagement, getEngagement } from "../engagement";
+import { CompliancePanel, STATUS_ICON, STATUS_LABEL } from "../components/Compliance";
 
 const OUTCOME: Record<string, [string, string]> = {
   achieved: ["Objective achieved", "good"], partially_achieved: ["Partially achieved", "medium"], not_achieved: ["Not achieved", "hard"],
@@ -67,6 +68,7 @@ export default function Report() {
             <Badge tone={outTone}>{t(outLabel)}</Badge><Badge tone={sc.difficulty}>{t(sc.difficulty)}</Badge>
             {scoring && <LevelBadge level={scoring.level} />}
             {scoring && <Badge tone={scoring.passed ? "good" : "hard"}>{scoring.passed ? t("Passed") : t("Not yet passed")} · {t("pass mark {n}", { n: scoring.pass_mark })}</Badge>}
+            {s.compliance_status && <Badge tone={s.compliance_status === "pass" ? "good" : s.compliance_status === "fail" ? "hard" : "medium"}>{STATUS_ICON[s.compliance_status]} {t(STATUS_LABEL[s.compliance_status])}</Badge>}
             {s.focus && <Badge tone="lang">🎯 {t("Focus")}: {plan.find((p) => p.competency === s.focus)?.label ?? s.focus}</Badge>}
           </div>
         </div>
@@ -90,6 +92,9 @@ export default function Report() {
           <Link className="button ghost small" to="/certificates">{t("All certificates")}</Link>
         </div>
       )}
+      {e.compliance && <CompliancePanel sessionId={s.id} result={e.compliance} canReview={!!rv?.can_review}
+        onJump={(i) => document.getElementById(`turn-${i}`)?.scrollIntoView({ behavior: "smooth", block: "center" })}
+        onChanged={(c, score) => setS((x) => x && { ...x, overall_score: score, compliance_status: c.status, evaluation: x.evaluation && { ...x.evaluation, compliance: c } })} />}
       <div className="report-top">
         <Card className="center">
           <ScoreRing score={scoring?.overall ?? e.overall_score} size={160} label={t("Overall")} />
@@ -195,10 +200,12 @@ export default function Report() {
         <h3>{t("Transcript")}</h3>
         {(s.turns ?? []).map((tn, i) => {
           const km = e.key_moments.find((k) => k.turn === i);
+          const breach = e.compliance?.rules.find((f) => f.turn === i && (f.status === "violated" || f.status === "missed") && !f.dismissed);
           return (
-            <div key={tn.id} className={`bubble ${tn.speaker} ${km ? `km ${km.type}` : ""}`}>
+            <div key={tn.id} id={`turn-${i}`} className={`bubble ${tn.speaker} ${km ? `km ${km.type}` : ""}${breach ? " breach" : ""}`}>
               <small>{tn.speaker === "persona" ? sc.persona_name : (mine ? t("You") : s.learner?.name)}{tn.mood ? ` · ${MOOD_EMOJI[tn.mood] ?? ""} ${t(tn.mood)}` : ""}</small>
               <p>{tn.text}</p>
+              {breach && <div className="km-note breach-note">⚖️ {breach.text}</div>}
               {km && <div className="km-note">{km.type === "positive" ? "👍" : "⚠️"} {km.comment}</div>}
               <CommentThread items={(rv?.comments ?? []).filter((c) => c.turn_id === tn.id)} me={user?.id} onDelete={delComment} />
               {commenting === tn.id
