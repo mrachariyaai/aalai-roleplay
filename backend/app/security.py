@@ -60,6 +60,8 @@ def current_user(
     user = db.get(User, payload.get("sub"))
     if not user:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+    if not user.active or user.deleted:  # deactivation takes effect immediately, even for issued tokens
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account deactivated")
     return user
 
 

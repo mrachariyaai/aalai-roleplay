@@ -13,7 +13,8 @@ from sqlmodel import Session
 
 from .config import settings
 from .db import engine, init_db
-from .routers import analytics, assignments, auth, certificates, i18n, live, lms, scenarios, sessions, sso
+from .routers import (analytics, assignments, auth, certificates, i18n, identity, live, lms, saml, scenarios, scim,
+                      sessions, sso)
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -47,8 +48,11 @@ async def http_error(_: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"status": "error", "code": code, "message": message})
 
 
+app.add_exception_handler(scim.ScimError, scim.scim_error_response)  # SCIM clients expect RFC 7644 error bodies
+
+
 for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router,
-          certificates.router, lms.router, sso.router):
+          certificates.router, lms.router, sso.router, saml.router, identity.router, scim.router):
     app.include_router(r)
 
 

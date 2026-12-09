@@ -18,11 +18,11 @@ export default function Login() {
   const showForm = passwordAllowed || showPassword;
   const next = location.pathname === "/login" ? "/" : location.pathname + location.search;
 
-  const ssoSignIn = async (id: string) => {
+  const ssoSignIn = async (p: SsoProvider) => {
     setErr("");
-    if (!inIframe()) { location.href = startUrl(id, next); return; }
+    if (!inIframe()) { location.href = startUrl(p, next); return; }
     try {
-      const r = await popupSignIn(id, next);
+      const r = await popupSignIn(p, next);
       login(r.token, r.user);
     } catch (x) { setErr((x as Error).message); }
   };
@@ -53,7 +53,7 @@ export default function Login() {
         {sso && sso.providers.length > 0 && (
           <div className="sso">
             {sso.providers.map((p) => (
-              <button key={p.id} type="button" className="sso-btn" onClick={() => ssoSignIn(p.id)}>
+              <button key={p.id} type="button" className="sso-btn" onClick={() => ssoSignIn(p)}>
                 <span className="sso-icon">{SSO_ICON[p.id] ?? p.label.charAt(0).toUpperCase()}</span>{t("Continue with {name}", { name: p.label })}
               </button>
             ))}

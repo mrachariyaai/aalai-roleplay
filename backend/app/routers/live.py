@@ -43,7 +43,7 @@ async def live(ws: WebSocket, session_id: str, token: str = Query(...)):
     with Session(engine, expire_on_commit=False) as db:
         user = db.get(User, payload.get("sub"))
         rs = db.get(RoleplaySession, session_id)
-        if not user or not rs or rs.user_id != user.id:
+        if not user or not user.active or user.deleted or not rs or rs.user_id != user.id:
             return await _reject(ws, "FORBIDDEN", "Not permitted to access this session")
         if rs.status != "ACTIVE":
             return await _reject(ws, "CONFLICT", f"Session is {rs.status}")

@@ -17,6 +17,7 @@ import Certificates from "./pages/Certificates";
 import Verify from "./pages/Verify";
 import Lms from "./pages/Lms";
 import LmsLaunch from "./pages/LmsLaunch";
+import Identity from "./pages/Identity";
 import SsoCallback from "./pages/SsoCallback";
 
 function Shell() {
@@ -41,6 +42,7 @@ function Shell() {
           {isMgr && <NavLink to="/team">👥 {t("Team Analytics")}</NavLink>}
           {isMgr && <NavLink to="/builder">🛠️ {t("Scenario Builder")}</NavLink>}
           {isMgr && <NavLink to="/lms">🔌 {t("LMS Integration")}</NavLink>}
+          {user.role === "admin" && <NavLink to="/identity">🪪 {t("Identity & provisioning")}</NavLink>}
           {user.role === "admin" && <NavLink to="/audit">🔐 {t("Audit Log")}</NavLink>}
         </nav>
         <div className="sidebar-foot">
@@ -76,6 +78,7 @@ function Shell() {
           {isMgr && <Route path="/team" element={<Team />} />}
           {isMgr && <Route path="/builder" element={<Builder />} />}
           {isMgr && <Route path="/builder/:id" element={<Builder />} />}
+          {user.role === "admin" && <Route path="/identity" element={<Identity />} />}
           {user.role === "admin" && <Route path="/audit" element={<AuditLog />} />}
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

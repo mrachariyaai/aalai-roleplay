@@ -35,12 +35,14 @@ class UserUpdateIn(BaseModel):
     team: Optional[str] = None
     name: Optional[str] = None
     preferred_language: Optional[str] = None
+    active: Optional[bool] = None
 
 
 def public_user(u: User) -> dict:
     """User fields safe to return to clients."""
     return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "team": u.team,
-            "preferred_language": u.preferred_language, "created_at": u.created_at.isoformat()}
+            "preferred_language": u.preferred_language, "created_at": u.created_at.isoformat(),
+            "active": u.active, "scim_managed": u.scim_managed}
 
 
 @router.post("/register")
@@ -68,6 +70,9 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
     if not u or not u.password_hash or not verify_password(body.password, u.password_hash):
         audit.emit(db, "LOGIN", target=body.email.strip().lower(), outcome="FAILURE")
         raise HTTPException(401, "Invalid email or password")
+    if not u.active or u.deleted:
+        audit.emit(db, "LOGIN", actor=u.id, target=u.id, outcome="DEACTIVATED")
+        raise HTTPException(403, {"code": "ACCOUNT_DEACTIVATED", "message": "This account has been deactivated."})
     if not settings.password_login and u.role != Role.ADMIN:  # admins keep password access as break-glass
         audit.emit(db, "LOGIN", actor=u.id, target=u.id, outcome="SSO_REQUIRED")
         raise HTTPException(403, {"code": "SSO_REQUIRED", "message": "Use your organisation's single sign-on."})
@@ -98,7 +103,7 @@ def update_me(body: UserUpdateIn, user: User = Depends(current_user), db: Sessio
 @router.get("/users")
 def list_users(user: User = Depends(require_role(Role.MANAGER, Role.ADMIN)), db: Session = Depends(get_db)):
     """Managers see their team; admins see everyone."""
-    q = select(User)
+    q = select(User).where(User.deleted == False)  # noqa: E712
     if user.role == Role.MANAGER:
         q = q.where(User.team == user.team)
     return ok([public_user(u) for u in db.exec(q.order_by(User.name)).all()])
@@ -119,6 +124,10 @@ def update_user(user_id: str, body: UserUpdateIn, admin: User = Depends(require_
         u.team = body.team
     if body.name:
         u.name = body.name
+    if body.active is not None:
+        if u.id == admin.id and not body.active:
+            raise HTTPException(400, "You cannot deactivate your own account")
+        u.active = body.active
     db.add(u)
     db.commit()
     ref = audit.emit(db, "USER_UPDATED", actor=admin.id, target=u.id, detail=body.model_dump_json(exclude_none=True))

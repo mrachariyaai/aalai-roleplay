@@ -230,3 +230,8 @@ blockquote { margin: .3rem 0; padding: .3rem .7rem; border-left: 3px solid var(-
 .divider { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .8rem; margin: .4rem 0; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .link.small { font-size: .85rem; align-self: center; }
+.copy-field { display: flex; align-items: center; gap: .4rem; margin-top: .2rem; }
+.copy-field code { overflow-wrap: anywhere; font-size: .8rem; background: #f1f5f9; padding: .2rem .4rem; border-radius: 6px; flex: 1; }
+.idp { border-top: 1px solid #e5e7eb; padding: .6rem 0; }
+.idp label { display: block; margin-top: .4rem; font-size: .85rem; }
+.banner.warn { background: #fffbeb; border-color: #fcd34d; }

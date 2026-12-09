@@ -28,6 +28,7 @@ track team skill gaps.
 | **Certificates** | Issued automatically when a learner passes a scenario (upgraded if they later score higher): PDF with QR code, public verification page `/verify/<code>`, manager revocation. |
 | **LMS export** | xAPI statements sent live to any LRS (completed, passed/failed, earned), JSON export, CSV completions for bulk upload, and a SCORM 1.2 package per scenario that runs inside any SCORM LMS and reports score + pass/fail back. |
 | **Single sign-on** | OpenID Connect with Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak or any OIDC provider: just-in-time accounts, roles and team from IdP groups/claims, domain allowlist, optional SSO-only mode; works inside LMS iframes via a popup. |
+| **SAML & SCIM** | SAML 2.0 sign-in (Entra ID, Okta, ADFS, Ping, OneLogin…) and SCIM 2.0 provisioning: the identity provider creates, updates and deactivates accounts and pushes groups that set roles. Admin page with setup URLs and SCIM tokens. |
 | Trust & governance | Roles (learner / manager / admin), explicit consent before each session, audio never stored, learner can delete a session, managers see only their team, full audit log (admin). |
 
 Without API keys the app runs in **demo mode**: a scripted persona + heuristic scoring, and browser
@@ -163,6 +164,68 @@ OpenID Connect (authorization code + PKCE). Configure one block per provider in 
   ticket in the URL fragment, never the session token. Every sign-in, link, provisioning and role change is audited.
 - **Inside an LMS:** identity providers refuse to load in iframes, so SCORM-launched sessions sign in through a popup.
 
+### SAML 2.0
+
+For IdPs where SAML is the standard (Entra ID enterprise apps, Okta, ADFS, PingFederate, OneLogin, JumpCloud…):
+
+```
+SAML_PROVIDERS=entra
+SAML_ENTRA_LABEL=Microsoft
+SAML_ENTRA_METADATA_URL=https://login.microsoftonline.com/<tenant>/federationmetadata/2007-06/federationmetadata.xml?appid=<app>
+#   or SAML_ENTRA_METADATA_FILE=/path/idp-metadata.xml
+#   or SAML_ENTRA_ENTITY_ID + SAML_ENTRA_SSO_URL + SAML_ENTRA_CERT (PEM or file path)
+```
+
+Give the IdP these values (also shown, with copy buttons, on **Identity & provisioning** for admins):
+
+| IdP field | Value |
+|---|---|
+| Entity ID / Audience / Identifier | `<PUBLIC_BASE_URL>/api/v1/auth/saml/<id>/metadata` |
+| ACS / Reply / Single sign-on URL | `<PUBLIC_BASE_URL>/api/v1/auth/saml/<id>/acs` |
+| SP metadata (to import) | `<PUBLIC_BASE_URL>/api/v1/auth/saml/<id>/metadata` |
+| Name ID | email address |
+
+- Email, display name and groups are read from the common Entra/Okta/ADFS attribute names; override with
+  `_EMAIL_ATTRIBUTE`, `_NAME_ATTRIBUTE`, `_GROUPS_ATTRIBUTE`, `_TEAM_ATTRIBUTE`. Role and account options are the
+  same as OIDC (`_ADMIN_GROUPS`, `_MANAGER_GROUPS`, `_ALLOWED_DOMAINS`, `_AUTO_PROVISION`, `_DEFAULT_TEAM`).
+- **Security:** the response or assertion must be signed with the IdP's certificate, and only the signed XML is
+  read, which defeats signature wrapping. The app also checks:
+  - issuer, audience, destination and recipient;
+  - the validity window (2 minutes of clock skew allowed);
+  - `InResponseTo`, which must match a request this browser started;
+  - replay: each assertion is accepted once.
+
+  DTDs and encrypted assertions are rejected: set the IdP to sign, not encrypt. IdP-initiated sign-in (from the
+  Okta/MyApps dashboard) is off unless `_ALLOW_IDP_INITIATED=true`.
+
+## SCIM provisioning
+
+SCIM 2.0 lets the identity provider create, update, deactivate and remove aalai accounts and push groups, so
+joiners and leavers are handled in the directory.
+
+1. As an admin, open **Identity & provisioning** and create a token. It is shown once; only its hash is stored.
+2. In the IdP's provisioning settings enter:
+   - **Tenant / base URL:** `<PUBLIC_BASE_URL>/scim/v2`
+   - **Secret token:** the token you just created, sent as a bearer token. In Okta: *HTTP Header* auth; unique identifier `userName`.
+3. Enable create, update and deactivate users, and push groups if you want roles from groups.
+
+| Behaviour | Detail |
+|---|---|
+| Users | `userName` (email), name, `active`, `externalId`, `preferredLanguage`; enterprise `department` → team (default `SCIM_DEFAULT_TEAM`) |
+| Deactivate | `active=false` blocks sign-in immediately, including tokens already issued and live voice sessions |
+| Delete | The account is deactivated and hidden from SCIM, and its practice history is kept for audit. Re-creating the same email restores it |
+| Groups | Full CRUD; PATCH `add`/`remove`/`replace` of members, including Okta's `members[value eq "…"]` path |
+| Roles from groups | `SCIM_ADMIN_GROUPS` / `SCIM_MANAGER_GROUPS` (group display names); everyone else is a learner |
+| Filters | `userName`, `externalId`, `emails.value`, `id` and `displayName` with `eq`; paging with `startIndex`/`count` |
+
+Tested against the request shapes that Okta and Microsoft Entra ID send, which differ:
+- Entra sends booleans as strings (`"False"`) and capitalises ops (`"Replace"`).
+- Okta sends path-less `replace` operations whose `value` object holds the attributes.
+
+Attributes the app does not store (`title`, phone numbers, passwords) are accepted and ignored. Errors use the
+SCIM error schema; every change is audited with actor `scim:<token name>`. Admins can deactivate or reactivate
+anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -185,7 +248,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 
 ## API (all under `/api/v1`, responses wrapped as `{status, data, audit_ref?, session_id?}`)
 
-- `auth`: `GET /sso/providers`, `GET /sso/{provider}/start`, `GET /sso/{provider}/callback`, `POST /sso/exchange`, `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
+- `auth`: `GET /sso/providers`, `GET /sso/{provider}/start`, `GET /sso/{provider}/callback`, `POST /sso/exchange`, `GET /saml/{id}/metadata`, `GET /saml/{id}/start`, `POST /saml/{id}/acs`, `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
 - `scenarios`: `GET /meta`, `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /generate`, `POST /voice-preview`
 - `sessions`: `POST /` (start, needs consent), `POST /{id}/turn`, `POST /{id}/turn/audio`, `POST /{id}/hint`, `POST /{id}/end`, `GET /`, `GET /{id}`, `DELETE /{id}`
 - `assignments`: `POST /`, `GET /`, `DELETE /{id}`
@@ -193,6 +256,8 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `i18n`: `GET /languages`, `POST /translate`
 - `certificates`: `GET /?scope=mine|team`, `GET /{id}`, `GET /{id}/pdf`, `POST /{id}/revoke`, `GET /verify/{code}` (public)
 - `lms`: `GET /status`, `GET /xapi/statements`, `POST /xapi/sync`, `GET /completions.csv`, `GET /scorm/{scenario_id}.zip`
+- `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
+- SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 
 Interactive docs at `http://localhost:8000/docs`.
 
@@ -203,8 +268,9 @@ cd backend && pytest -q
 ```
 Covers live streaming turn-taking and barge-in (fake Sarvam sockets), the full learner/manager flow in demo mode (consent gate, access control, turns, hints,
 evaluation, assignments, analytics, scenario generation, deletion), the scoring engine (delivery targets, composite weights,
-penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, and the Sarvam request/response contract.
+penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, OIDC and SAML sign-in (including signature-wrapping, replay and audience attacks),
+SCIM provisioning with Okta- and Entra-style payloads, and the Sarvam request/response contract.
 
 ## Roadmap ideas
-- SAML 2.0, SCIM user provisioning, cmi5 / SCORM 2004 packages
+- cmi5 / SCORM 2004 packages, SAML encrypted assertions and single logout
 - Alembic migrations for PostgreSQL

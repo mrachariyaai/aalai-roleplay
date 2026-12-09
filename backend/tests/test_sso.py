@@ -84,7 +84,8 @@ def error_of(location):
 def test_providers_listed(idp):
     with TestClient(app) as c:
         d = c.get("/api/v1/auth/sso/providers").json()["data"]
-        assert d["providers"] == [{"id": "acme", "label": "Acme SSO"}] and d["password_login"] is True  # incomplete one skipped
+        assert d["providers"] == [{"id": "acme", "label": "Acme SSO", "type": "oidc", "start_url": "/api/v1/auth/sso/acme/start"}]  # incomplete one skipped
+        assert d["password_login"] is True
 
 
 def test_new_user_is_provisioned_and_ticket_is_single_use(idp):

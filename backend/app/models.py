@@ -40,6 +40,11 @@ class User(SQLModel, table=True):
     team: str = Field(default="General", index=True)
     preferred_language: str = "en-IN"
     created_at: datetime = Field(default_factory=utcnow)
+    # Provisioning: deactivated accounts cannot sign in; SCIM-managed accounts are owned by the identity provider.
+    active: bool = True
+    external_id: Optional[str] = Field(default=None, index=True)
+    scim_managed: bool = False
+    deleted: bool = False  # removed via SCIM: hidden from SCIM, kept for audit history
 
 
 class Scenario(SQLModel, table=True):
@@ -189,3 +194,49 @@ class SsoTicket(SQLModel, table=True):
     next_path: str = "/"
     expires_at: datetime
     used: bool = False
+
+
+class SamlRequest(SQLModel, table=True):
+    """An outstanding SAML AuthnRequest; the IdP's response must answer one of these (InResponseTo)."""
+
+    id: str = Field(primary_key=True)
+    provider: str
+    next_path: str = "/"
+    popup: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+    used: bool = False
+
+
+class SamlReplay(SQLModel, table=True):
+    """Assertion ids already accepted, so a captured SAML response cannot be posted twice."""
+
+    id: str = Field(primary_key=True)  # f"{provider}:{assertion id}"
+    expires_at: datetime
+
+
+class ScimToken(SQLModel, table=True):
+    """Bearer token an identity provider uses for SCIM provisioning (only the hash is stored)."""
+
+    id: str = Field(default_factory=lambda: new_id("scimtok"), primary_key=True)
+    name: str
+    token_hash: str = Field(index=True, unique=True)
+    prefix: str  # first characters, to tell tokens apart in the UI
+    created_by: str
+    created_at: datetime = Field(default_factory=utcnow)
+    last_used_at: Optional[datetime] = None
+    revoked: bool = False
+
+
+class ScimGroup(SQLModel, table=True):
+    """A group pushed by the identity provider; mapped to roles via SCIM_ADMIN_GROUPS / SCIM_MANAGER_GROUPS."""
+
+    id: str = Field(default_factory=lambda: new_id("grp"), primary_key=True)
+    display_name: str = Field(index=True)
+    external_id: Optional[str] = Field(default=None, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ScimGroupMember(SQLModel, table=True):
+    group_id: str = Field(foreign_key="scimgroup.id", primary_key=True)
+    user_id: str = Field(foreign_key="user.id", primary_key=True)

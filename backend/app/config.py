@@ -51,6 +51,11 @@ class Settings:
     # PASSWORD_LOGIN=false disables sign-up and password sign-in for everyone except admins (break-glass).
     password_login: bool = os.getenv("PASSWORD_LOGIN", "true").lower() in {"1", "true", "yes"}
 
+    # SCIM provisioning: IdP group display names that grant roles (comma separated)
+    scim_admin_groups: tuple[str, ...] = tuple(g.strip() for g in os.getenv("SCIM_ADMIN_GROUPS", "").split(",") if g.strip())
+    scim_manager_groups: tuple[str, ...] = tuple(g.strip() for g in os.getenv("SCIM_MANAGER_GROUPS", "").split(",") if g.strip())
+    scim_default_team: str = os.getenv("SCIM_DEFAULT_TEAM", "General")
+
     # Certificates & LMS
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")  # e.g. https://roleplay.example.com
     org_name: str = os.getenv("ORG_NAME", "AALAI")

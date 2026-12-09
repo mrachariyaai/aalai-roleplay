@@ -24,6 +24,8 @@ from urllib.parse import urlencode
 import httpx
 import jwt
 
+from .identity import Policy, SignInError
+
 PRESETS: dict[str, dict[str, str]] = {
     "google": {"label": "Google", "issuer": "https://accounts.google.com"},
     "microsoft": {"label": "Microsoft", "issuer": "https://login.microsoftonline.com/{tenant}/v2.0"},
@@ -35,12 +37,7 @@ ALLOWED_ALGS = ["RS256", "RS384", "RS512", "PS256", "ES256", "ES384"]
 CACHE_TTL = 3600
 
 
-class SSOError(Exception):
-    """A sign-in failure with a short code that is safe to show the user."""
-
-    def __init__(self, code: str, message: str):
-        super().__init__(message)
-        self.code, self.message = code, message
+SSOError = SignInError  # kept for readability at call sites
 
 
 def _csv(v: str) -> list[str]:
@@ -71,8 +68,9 @@ class Provider:
     trust_email: bool = False
 
     @property
-    def maps_roles(self) -> bool:
-        return bool(self.admin_groups or self.manager_groups)
+    def policy(self) -> "Policy":
+        return Policy(allowed_domains=self.allowed_domains, auto_provision=self.auto_provision,
+                      default_team=self.default_team, admin_groups=self.admin_groups, manager_groups=self.manager_groups)
 
 
 def load_providers(env: Optional[dict[str, str]] = None) -> dict[str, Provider]:
@@ -218,15 +216,3 @@ def email_verified(p: Provider, claims: dict[str, Any]) -> bool:
 def groups_of(p: Provider, claims: dict[str, Any]) -> set[str]:
     g = claims.get(p.groups_claim) or []
     return {str(x) for x in (g if isinstance(g, list) else [g])}
-
-
-def role_for(p: Provider, claims: dict[str, Any]) -> Optional[str]:
-    """Role from IdP groups, or None when this provider does not map roles."""
-    if not p.maps_roles:
-        return None
-    groups = groups_of(p, claims)
-    if groups & set(p.admin_groups):
-        return "admin"
-    if groups & set(p.manager_groups):
-        return "manager"
-    return "learner"
