@@ -132,6 +132,8 @@ class SarvamSTTStream:
 class SarvamTTSStream:
     """Incremental speech synthesis: feed text as the LLM writes it, receive audio as it is generated."""
 
+    name = "sarvam"
+
     def __init__(self, language: str, speaker: Optional[str], pace: float = 1.0):
         self.language, self.speaker, self.pace = language, speaker, pace
         self.sample_rate = settings.live_tts_sample_rate

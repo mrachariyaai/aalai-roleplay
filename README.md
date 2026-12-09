@@ -6,7 +6,8 @@ instant, rubric-based scorecard with coaching. Managers build scenarios, assign 
 track team skill gaps.
 
 **Stack:** FastAPI + SQLModel (SQLite/PostgreSQL) · React + TypeScript (Vite) ·
-**OpenAI** (persona, coach, evaluator, scenario generator) · **Sarvam AI** (speech-to-text `saarika`, text-to-speech `bulbul`).
+**OpenAI** (persona, coach, evaluator, scenario generator) · **Sarvam AI** (speech-to-text `saarika`, text-to-speech `bulbul`),
+or **OpenAI voice** (`gpt-4o-transcribe`, `gpt-4o-mini-tts`) when no Sarvam key is set.
 
 ## Features
 
@@ -78,8 +79,11 @@ Or `docker compose up --build` (app + PostgreSQL). Browsers allow microphone acc
 | `SARVAM_STT_MODEL` | `saaras:v3` | Used for REST and streaming STT (`saaras:v4` also works) |
 | `SARVAM_TTS_MODEL` | `bulbul:v3` | Speakers: priya, ritu, neha, kavya, simran, … / shubh, aditya, rahul, amit, rohan, … (old bulbul:v2 names are mapped automatically) |
 | `SARVAM_WS_URL` | `wss://api.sarvam.ai` | Streaming endpoint base |
+| `VOICE_PROVIDER` | `auto` | `auto` uses Sarvam if `SARVAM_API_KEY` is set, otherwise OpenAI if `OPENAI_API_KEY` is set, otherwise the browser's own voice. Or force `sarvam`, `openai` or `browser` |
+| `OPENAI_STT_MODEL` | `gpt-4o-transcribe` | OpenAI voice: speech-to-text for push-to-talk and live mode. `gpt-4o-mini-transcribe` answers ~0.2 s sooner |
+| `OPENAI_TTS_MODEL` | `gpt-4o-mini-tts` | OpenAI voice: the persona's voice. Indian accent, and the tone follows the persona's mood |
 | `LIVE_END_OF_TURN_MS` | `700` | Pause length that ends the learner's turn in live mode |
-| `LIVE_TTS_SAMPLE_RATE` | `22050` | PCM sample rate of streamed persona audio |
+| `LIVE_TTS_SAMPLE_RATE` | `22050` | PCM sample rate of streamed Sarvam persona audio (OpenAI voice is always 24 kHz) |
 | `AALAI_SECRET_KEY` | – | JWT signing key, use 32+ random chars |
 | `DATABASE_URL` | SQLite file | e.g. `postgresql+psycopg://user:pass@host/db` |
 
@@ -110,9 +114,24 @@ Browser (AudioWorklet, 16 kHz PCM16, echo-cancelled)
        └─ PCM audio chunks streamed back and played gaplessly
 ```
 
+**With OpenAI voice** (no Sarvam key) the same pipeline runs on OpenAI:
+
+```
+  ⇄ WS /api/v1/sessions/{id}/live?token=…
+       ├─ OpenAI realtime transcription  wss://api.openai.com/v1/realtime?intent=transcription
+       │    (mic audio resampled 16 → 24 kHz; server VAD speech_started/stopped + gpt-4o-transcribe)
+       ├─ end of turn = OpenAI's VAD after LIVE_END_OF_TURN_MS of silence, answered as soon as the transcript lands
+       ├─ OpenAI streaming persona → first sentence spoken at once, the rest in one request (one intonation)
+       └─ gpt-4o-mini-tts streamed as 24 kHz PCM: a female or male voice to match the scenario's speaker,
+          an Indian accent, and a tone that follows the persona's mood
+```
+
+Measured with OpenAI voice: about 3 s from the learner's last word to the persona's first sound
+(silence detection 0.7 s, transcription ~0.5 s, first word ~0.9 s, first audio ~0.9 s).
+
 **Barge-in** happens two ways, whichever is first:
 1. **In the browser:** if the mic hears the learner over the persona for about 120 ms, playback stops at once and the browser sends `barge_in`.
-2. **On the server:** Sarvam's `START_SPEECH` event cancels the OpenAI stream and closes the TTS socket. The browser is told to drop audio already queued for the interrupted reply.
+2. **On the server:** the recognizer's start-of-speech event (Sarvam `START_SPEECH` or OpenAI `speech_started`) cancels the OpenAI stream and stops speech synthesis. The browser is told to drop audio already queued for the interrupted reply.
 
 The persona's line is saved up to where it was cut off, ending in "—". The prompt tells the persona what that means, so it reacts like a person who was interrupted.
 

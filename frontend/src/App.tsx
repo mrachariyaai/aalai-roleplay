@@ -66,7 +66,7 @@ function Shell() {
           {meta && (
             <div className="providers">
               <span className={meta.providers.llm === "openai" ? "on" : "off"}>LLM: {meta.providers.llm === "openai" ? `OpenAI ${meta.providers.model}` : "demo mode"}</span>
-              <span className={meta.providers.voice === "sarvam" ? "on" : "off"}>Voice: {meta.providers.voice === "sarvam" ? "Sarvam AI" : "browser"}</span>
+              <span className={meta.providers.voice === "browser" ? "off" : "on"}>Voice: {{ sarvam: "Sarvam AI", openai: "OpenAI" }[meta.providers.voice] ?? "browser"}</span>
             </div>
           )}
           <label className="lang-switch">🌐 {t("Language")} {translating && <span className="translating">{t("translating…")}</span>}

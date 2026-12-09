@@ -43,7 +43,7 @@ export default function Roleplay() {
   const browserSR = useRef<ReturnType<typeof browserRecognizer>>(null);
   const live = useRef<LiveVoice | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const voiceMode = meta?.providers.voice === "sarvam" ? "sarvam" : "browser";
+  const voiceMode = meta?.providers.voice === "sarvam" || meta?.providers.voice === "openai" ? "server" : "browser";
   const liveAvailable = !!meta?.providers.live_voice;
 
   useEffect(() => { if (liveAvailable) setMode("live"); }, [liveAvailable]);
@@ -194,7 +194,7 @@ export default function Roleplay() {
     if (phase === "speaking") setPhase("idle");
     if (phase !== "recording") {
       try {
-        if (voiceMode === "sarvam") { rec.current = new Recorder(); await rec.current.start(); }
+        if (voiceMode === "server") { rec.current = new Recorder(); await rec.current.start(); }
         else {
           browserSR.current = browserRecognizer(sess.language);
           if (!browserSR.current) { setErr(tr("Voice input needs Sarvam STT configured on the server, or a Chromium-based browser. Type your reply instead.")); return; }
@@ -205,7 +205,7 @@ export default function Roleplay() {
       return;
     }
     setPhase("thinking");
-    if (voiceMode === "sarvam" && rec.current) {
+    if (voiceMode === "server" && rec.current) {
       const { blob, ms, ext } = await rec.current.stop();
       if (ms < 500) { setPhase("idle"); return; }
       const fd = new FormData();

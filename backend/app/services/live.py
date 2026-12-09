@@ -1,9 +1,9 @@
 """Live, hands-free voice conversation with barge-in.
 
-Pipeline per learner turn:
-    mic PCM ──► Sarvam streaming STT (VAD events + transcripts)
+Pipeline per learner turn (voice = Sarvam or OpenAI, see services/voice.py):
+    mic PCM ──► streaming STT (VAD events + transcripts)
             ──► end-of-turn (silence for LIVE_END_OF_TURN_MS)
-            ──► OpenAI streaming persona reply ──► sentence chunks ──► Sarvam streaming TTS ──► audio to browser
+            ──► OpenAI streaming persona reply ──► sentence chunks ──► streaming TTS ──► audio to browser
 
 Barge-in: if the learner starts speaking while the persona is generating or still being played, the
 persona's reply task is cancelled, TTS is aborted, the browser is told to drop queued audio, and the
@@ -24,7 +24,7 @@ from .. import audit
 from ..config import settings
 from ..db import engine
 from ..models import RoleplaySession, Scenario, Turn
-from . import llm, sarvam_stream
+from . import llm, voice
 
 log = logging.getLogger("aalai.live")
 
@@ -67,9 +67,9 @@ class LiveConversation:
     """State machine for one live roleplay connection."""
 
     def __init__(self, session_id: str, user_id: str, scenario: Scenario, language: str,
-                 send: Send, stt: Any, twist: str = "") -> None:
+                 send: Send, stt: Any, twist: str = "", voice_provider: str = "sarvam", mood: str = "neutral") -> None:
         self.session_id, self.user_id, self.scenario, self.language = session_id, user_id, scenario, language
-        self.twist = twist
+        self.twist, self.voice_provider, self.mood = twist, voice_provider, mood
         self.send, self.stt = send, stt
         self.epoch = 0  # bumps on every interruption; stale audio carries an old epoch
         self.persona_task: Optional[asyncio.Task] = None
@@ -144,8 +144,9 @@ class LiveConversation:
                     await self.send({"type": "vad", "state": "end"})
                     self._schedule_commit()
                 elif kind == "transcript":
-                    self.pending.append(ev["text"])
-                    await self.send({"type": "transcript", "text": " ".join(self.pending)})
+                    if ev["text"]:  # an empty transcript (noise) still lets a waiting turn go ahead
+                        self.pending.append(ev["text"])
+                        await self.send({"type": "transcript", "text": " ".join(self.pending)})
                     if not self.user_speaking:
                         self._schedule_commit()
                 elif kind == "error":
@@ -162,11 +163,18 @@ class LiveConversation:
             self.commit_task.cancel()
 
     def _schedule_commit(self) -> None:
-        """Answer after a short silence; any new speech cancels this."""
+        """Answer after a short silence; any new speech cancels this.
+
+        Recognizers that detect the end of a turn themselves (OpenAI) set commit_delay_ms = 0 and report
+        awaiting_transcript while the last stretch of speech is still being transcribed.
+        """
         self._cancel_commit()
+        delay_ms = getattr(self.stt, "commit_delay_ms", settings.live_end_of_turn_ms)
 
         async def later() -> None:
-            await asyncio.sleep(settings.live_end_of_turn_ms / 1000)
+            await asyncio.sleep(delay_ms / 1000)
+            if getattr(self.stt, "awaiting_transcript", False):
+                return  # the transcript's arrival schedules the commit again
             await self._commit()
 
         self.commit_task = asyncio.create_task(later())
@@ -214,7 +222,7 @@ class LiveConversation:
         raw = ""
         try:
             try:
-                tts = sarvam_stream.make_tts(self.language, self.scenario.voice_speaker, self.scenario.voice_pace)
+                tts = voice.make_tts(self.voice_provider, self.scenario, self.language, self.mood)
                 await tts.connect()
             except Exception as e:  # noqa: BLE001
                 log.warning("Streaming TTS unavailable, falling back to browser voice: %s", e)
@@ -263,10 +271,11 @@ class LiveConversation:
             text = (text or shown.strip() or "…").rstrip("—").rstrip() or "…"  # "—" is reserved for real interruptions
             limit = learner_turns >= self.scenario.max_turns
             self._store_persona(text, mood)
+            self.mood = mood
             self.over = end or limit
             await self.send({"type": "persona_done", "epoch": epoch, "text": text, "mood": mood,
                              "conversation_over": self.over, "limit_reached": limit,
-                             "tts": "sarvam" if tts else "browser", "first_audio_ms": first_audio_ms})
+                             "tts": getattr(tts, "name", "sarvam") if tts else "browser", "first_audio_ms": first_audio_ms})
         except asyncio.CancelledError:
             partial = " ".join(spoken).strip() or shown.strip()
             if partial:

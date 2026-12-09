@@ -80,7 +80,7 @@ export interface SessionData {
 }
 export interface TurnResult {
   learner_text: string; reply: string | null; mood?: string; conversation_over?: boolean; limit_reached?: boolean;
-  audios?: string[]; tts?: "sarvam" | "browser" | "none"; no_speech?: boolean; turns_used?: number;
+  audios?: string[]; tts?: "sarvam" | "openai" | "browser" | "none"; no_speech?: boolean; turns_used?: number;
   compliance_alerts?: ComplianceAlert[];
 }
 export interface Meta {
