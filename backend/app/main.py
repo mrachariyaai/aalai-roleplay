@@ -13,7 +13,7 @@ from sqlmodel import Session
 
 from .config import settings
 from .db import engine, init_db
-from .routers import analytics, assignments, auth, scenarios, sessions
+from .routers import analytics, assignments, auth, live, scenarios, sessions
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -47,7 +47,7 @@ async def http_error(_: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"status": "error", "code": code, "message": message})
 
 
-for r in (auth.router, scenarios.router, sessions.router, analytics.router, assignments.router):
+for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router):
     app.include_router(r)
 
 
@@ -55,7 +55,8 @@ for r in (auth.router, scenarios.router, sessions.router, analytics.router, assi
 def health():
     """Liveness + provider status."""
     return {"status": "ok", "llm": "openai" if settings.llm_enabled else "mock",
-            "voice": "sarvam" if settings.voice_enabled else "browser-fallback"}
+            "voice": "sarvam" if settings.voice_enabled else "browser-fallback",
+            "live_voice": settings.voice_enabled}
 
 
 # Serve the built React app (frontend/dist) from the same origin in production.

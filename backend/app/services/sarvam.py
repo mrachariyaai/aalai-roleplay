@@ -9,7 +9,7 @@ from typing import Optional
 
 import httpx
 
-from ..config import settings
+from ..config import resolve_speaker, settings
 
 
 class VoiceUnavailable(RuntimeError):
@@ -29,6 +29,8 @@ async def speech_to_text(audio: bytes, filename: str, content_type: str, languag
     if not settings.voice_enabled:
         raise VoiceUnavailable("SARVAM_API_KEY is not configured")
     data = {"model": settings.sarvam_stt_model, "language_code": language or "unknown"}
+    if settings.sarvam_stt_model.startswith("saaras"):
+        data["mode"] = "transcribe"
     files = {"file": (filename or "audio.webm", audio, content_type or "audio/webm")}
     async with httpx.AsyncClient(timeout=60) as client:
         r = await client.post(f"{settings.sarvam_base_url}/speech-to-text", headers=_HEADERS(), data=data, files=files)
@@ -67,7 +69,7 @@ async def text_to_speech(text: str, language: str, speaker: Optional[str] = None
             payload = {
                 "text": chunk,
                 "target_language_code": language,
-                "speaker": speaker or settings.sarvam_default_speaker,
+                "speaker": resolve_speaker(speaker),
                 "model": settings.sarvam_tts_model,
                 "pace": pace,
             }

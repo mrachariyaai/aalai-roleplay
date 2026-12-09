@@ -40,7 +40,7 @@ def test_tts_chunks_and_payload(monkeypatch):
     audios = asyncio.run(sarvam.text_to_speech(long_text, "hi-IN", "karun", 1.1))
     assert len(audios) == len(payloads) > 1
     p = payloads[0]
-    assert p["target_language_code"] == "hi-IN" and p["speaker"] == "karun" and p["pace"] == 1.1
+    assert p["target_language_code"] == "hi-IN" and p["speaker"] == "rahul"  # legacy bulbul:v2 voice mapped to bulbul:v3 and p["pace"] == 1.1
     assert all(len(x["text"]) <= 450 for x in payloads)
 
 

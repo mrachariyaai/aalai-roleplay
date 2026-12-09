@@ -51,7 +51,7 @@ class ScenarioIn(BaseModel):
     persona_background: str = ""
     persona_hidden_goals: str = ""
     opening_line: str = ""
-    voice_speaker: str = "anushka"
+    voice_speaker: str = "priya"
     voice_pace: float = Field(default=1.0, ge=0.5, le=2.0)
     rubric: list[RubricItem] = Field(default_factory=list)
     max_turns: int = Field(default=20, ge=2, le=60)
@@ -111,6 +111,7 @@ def meta():
         "difficulties": ["easy", "medium", "hard"],
         "providers": {"llm": "openai" if settings.llm_enabled else "mock",
                       "voice": "sarvam" if settings.voice_enabled else "browser",
+                      "live_voice": settings.voice_enabled,
                       "model": settings.openai_model},
     })
 

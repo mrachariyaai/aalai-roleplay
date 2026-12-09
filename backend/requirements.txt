@@ -7,3 +7,4 @@ pyjwt>=2.8
 python-multipart>=0.0.9
 pytest>=8
 psycopg[binary]>=3.2
+websockets>=15

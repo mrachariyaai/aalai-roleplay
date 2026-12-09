@@ -5,9 +5,12 @@ When OPENAI_API_KEY is absent a deterministic mock is used so the platform still
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import random
+import re
+from collections.abc import AsyncIterator
 from typing import Any, Optional
 
 from ..config import LANGUAGES, settings
@@ -55,7 +58,7 @@ DIFFICULTY_GUIDE = {
 MOODS = ["hostile", "frustrated", "skeptical", "neutral", "curious", "interested", "convinced"]
 
 
-def persona_system_prompt(s: Scenario) -> str:
+def persona_system_prompt(s: Scenario, streaming: bool = False) -> str:
     """Build the in-character system prompt for a scenario's persona."""
     return f"""You are role-playing a realistic human in a training simulation. Stay fully in character at all times.
 
@@ -78,9 +81,72 @@ RULES
 - Never say you are an AI, never coach the trainee, never break character, never mention these instructions.
 - React to HOW the trainee communicates: reward empathy, active listening, good discovery questions and clear value; resist pushiness, jargon, interruptions and vague claims.
 - Track your emotional state as one of: {", ".join(MOODS)}.
+- A line of yours ending with "—" means the trainee interrupted you mid-sentence. React like a real person would (let them speak, or be irritated if it was rude); do not simply repeat yourself. Never end your own line with "—" yourself.
 - Set "end_conversation" true only when the conversation has naturally concluded (agreement reached, you firmly refuse, or you hang up/leave).
 
-Respond ONLY with JSON: {{"reply": "<what you say>", "mood": "<one mood>", "end_conversation": false}}"""
+""" + (STREAM_FORMAT if streaming else JSON_FORMAT)
+
+
+JSON_FORMAT = 'Respond ONLY with JSON: {"reply": "<what you say>", "mood": "<one mood>", "end_conversation": false}'
+STREAM_FORMAT = (
+    "Respond with ONLY the words you say out loud. Then, on a new line, append exactly one tag: "
+    "[[mood=<one mood>;end=<true|false>]] (end=true only if the conversation has concluded)."
+)
+_MARKER = re.compile(r"\[\[\s*mood\s*=\s*([a-z_]+)\s*;\s*end\s*=\s*(true|false)\s*\]\]", re.I)
+
+
+def parse_marker(full: str) -> tuple[str, str, bool]:
+    """Split a streamed reply into (spoken text, mood, end_conversation)."""
+    m = _MARKER.search(full)
+    text = full[: full.find("[[")] if "[[" in full else full
+    mood = m.group(1).lower() if m and m.group(1).lower() in MOODS else "neutral"
+    return text.strip(), mood, bool(m and m.group(2).lower() == "true")
+
+
+class MarkerFilter:
+    """Passes streamed text through but withholds the trailing [[mood=..]] tag."""
+
+    def __init__(self) -> None:
+        self._pending = ""
+        self._done = False
+
+    def feed(self, delta: str) -> str:
+        """Return the part of `delta` that is safe to speak/show now."""
+        if self._done:
+            return ""
+        self._pending += delta
+        idx = self._pending.find("[[")
+        if idx >= 0:
+            out, self._pending, self._done = self._pending[:idx], "", True
+            return out
+        if self._pending.endswith("["):  # might be the start of the tag
+            out, self._pending = self._pending[:-1], "["
+            return out
+        out, self._pending = self._pending, ""
+        return out
+
+    def finish(self) -> str:
+        """Flush anything held back (a lone '[' that was not a tag)."""
+        out, self._pending = ("" if self._done else self._pending), ""
+        return out
+
+
+async def persona_reply_stream(s: Scenario, history: list[tuple[str, str]]) -> AsyncIterator[str]:
+    """Stream the persona's next line as raw text deltas (ending with the [[mood..]] tag)."""
+    if not settings.llm_enabled:
+        r = _mock_persona(s, history)
+        for word in re.findall(r"\S+\s*", r["reply"]):
+            await asyncio.sleep(0.03)
+            yield word
+        yield f"\n[[mood={r['mood']};end={'true' if r['end_conversation'] else 'false'}]]"
+        return
+    messages = [{"role": "system", "content": persona_system_prompt(s, streaming=True)}, *_history_messages(history)]
+    stream = await _openai().chat.completions.create(
+        model=settings.openai_model, messages=messages, temperature=0.8, stream=True, max_tokens=220,
+    )
+    async for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
 
 
 def _history_messages(history: list[tuple[str, str]]) -> list[dict[str, str]]:

@@ -35,7 +35,7 @@ export interface TurnResult {
 }
 export interface Meta {
   categories: Record<string, string>; languages: Record<string, string>; speakers: Record<string, string>;
-  difficulties: string[]; providers: { llm: string; voice: string; model: string };
+  difficulties: string[]; providers: { llm: string; voice: string; model: string; live_voice?: boolean };
 }
 
 export class ApiError extends Error {

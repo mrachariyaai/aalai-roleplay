@@ -31,9 +31,13 @@ class Settings:
 
     sarvam_api_key: str = os.getenv("SARVAM_API_KEY", "")
     sarvam_base_url: str = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai")
-    sarvam_stt_model: str = os.getenv("SARVAM_STT_MODEL", "saarika:v2.5")
-    sarvam_tts_model: str = os.getenv("SARVAM_TTS_MODEL", "bulbul:v2")
-    sarvam_default_speaker: str = os.getenv("SARVAM_DEFAULT_SPEAKER", "anushka")
+    sarvam_ws_url: str = os.getenv("SARVAM_WS_URL", "wss://api.sarvam.ai")
+    sarvam_stt_model: str = os.getenv("SARVAM_STT_MODEL", "saaras:v3")
+    sarvam_tts_model: str = os.getenv("SARVAM_TTS_MODEL", "bulbul:v3")
+    sarvam_default_speaker: str = os.getenv("SARVAM_DEFAULT_SPEAKER", "priya")
+    # Streaming voice (barge-in) tuning
+    live_tts_sample_rate: int = int(os.getenv("LIVE_TTS_SAMPLE_RATE", "22050"))
+    live_end_of_turn_ms: int = int(os.getenv("LIVE_END_OF_TURN_MS", "700"))
 
     secret_key: str = os.getenv("AALAI_SECRET_KEY", "dev-insecure-secret-change-me")
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./aalai_roleplay.db")
@@ -71,13 +75,23 @@ LANGUAGES: dict[str, str] = {
     "od-IN": "Odia",
 }
 
-# Sarvam bulbul:v2 speakers (override list via the scenario's voice_speaker field if your model differs).
-SPEAKERS: dict[str, str] = {
-    "anushka": "female",
-    "manisha": "female",
-    "vidya": "female",
-    "arya": "female",
-    "abhilash": "male",
-    "karun": "male",
-    "hitesh": "male",
+# Sarvam bulbul:v3 speakers (REST and streaming TTS).
+_FEMALE = "ritu priya neha pooja simran kavya ishita shreya roopa tanya shruti suhani kavitha rupali".split()
+_MALE = ("shubh aditya rahul rohan amit dev ratan varun manan sumit kabir aayan ashutosh advait anand "
+         "tarun sunny mani gokul vijay mohit rehan soham").split()
+SPEAKERS: dict[str, str] = {**{n: "female" for n in _FEMALE}, **{n: "male" for n in _MALE}}
+
+# bulbul:v2 voices (older scenarios) -> closest bulbul:v3 voice.
+LEGACY_SPEAKERS: dict[str, str] = {
+    "anushka": "priya", "manisha": "neha", "vidya": "kavya", "arya": "ritu",
+    "abhilash": "aditya", "karun": "rahul", "hitesh": "amit",
 }
+
+
+def resolve_speaker(name: str | None) -> str:
+    """Map legacy/unknown voice names to a valid speaker for the configured TTS model."""
+    n = (name or "").strip().lower()
+    if settings.sarvam_tts_model.startswith("bulbul:v2"):
+        return n or settings.sarvam_default_speaker
+    n = LEGACY_SPEAKERS.get(n, n)
+    return n if n in SPEAKERS else settings.sarvam_default_speaker

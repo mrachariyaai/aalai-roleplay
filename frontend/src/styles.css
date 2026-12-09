@@ -150,3 +150,15 @@ blockquote { margin: .3rem 0; padding: .3rem .7rem; border-left: 3px solid var(-
   .two-col, .room, .auth-page, .report-top, .builder, .rewrite { grid-template-columns: 1fr; }
   .room { height: auto; } .assign-form, .form-grid { grid-template-columns: 1fr; }
 }
+
+/* live mode */
+.mode-switch { display: flex; gap: .3rem; background: var(--bg); padding: .25rem; border-radius: 12px; margin-top: .8rem; align-self: center; }
+.mode-switch button { border: none; background: none; font-size: .85rem; padding: .4rem .9rem; }
+.mode-switch .active { background: #fff; font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.mic.live { background: linear-gradient(135deg, #10b981, #059669); }
+.mic.live.rec { background: linear-gradient(135deg, var(--brand), var(--brand-2)); }
+.persona-stage.user .avatar.xl { opacity: .75; }
+.bubble.partial { opacity: .65; border: 1px dashed var(--brand); }
+.bubble.cut p::after { content: " —"; color: var(--bad); }
+.caret { animation: blink 1s infinite; color: var(--brand); }
+.center-text { text-align: center; font-size: .85rem; }

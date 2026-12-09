@@ -1,30 +1,42 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, SessionData, Turn, TurnResult } from "../api";
 import { browserRecognizer, Recorder, speak, stopSpeaking } from "../audio";
+import { LiveMsg, LiveVoice } from "../live";
 import { useApp } from "../context";
 import { Loading, MOOD_EMOJI } from "../components/ui";
 
-type Phase = "idle" | "recording" | "thinking" | "speaking" | "evaluating";
+type Phase = "idle" | "recording" | "thinking" | "speaking" | "evaluating" | "listening" | "user";
+type Mode = "live" | "ptt";
+type UITurn = Turn & { streaming?: boolean; interrupted?: boolean };
 
 export default function Roleplay() {
   const { id } = useParams();
   const nav = useNavigate();
   const { meta } = useApp();
   const [sess, setSess] = useState<SessionData | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turns, setTurns] = useState<UITurn[]>([]);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [mode, setMode] = useState<Mode>("ptt");
   const [mood, setMood] = useState("neutral");
   const [text, setText] = useState("");
+  const [partial, setPartial] = useState("");
   const [hint, setHint] = useState<{ tip: string; example: string } | null>(null);
   const [over, setOver] = useState(false);
   const [err, setErr] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
+  const [latency, setLatency] = useState<number | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [liveOn, setLiveOn] = useState(false);
   const rec = useRef<Recorder | null>(null);
   const browserSR = useRef<ReturnType<typeof browserRecognizer>>(null);
+  const live = useRef<LiveVoice | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const voiceMode = meta?.providers.voice === "sarvam" ? "sarvam" : "browser";
+  const liveAvailable = !!meta?.providers.live_voice;
+
+  useEffect(() => { if (liveAvailable) setMode("live"); }, [liveAvailable]);
 
   useEffect(() => {
     api.get<SessionData>(`/sessions/${id}`).then((s) => {
@@ -35,10 +47,10 @@ export default function Roleplay() {
         sessionStorage.removeItem(`opening_${id}`);
         const o = JSON.parse(raw);
         setPhase("speaking");
-        speak(o.audios, o.text, s.language).finally(() => setPhase("idle"));
+        speak(o.audios, o.text, s.language).finally(() => setPhase((p) => (p === "speaking" ? "idle" : p)));
       }
     });
-    return () => stopSpeaking();
+    return () => { stopSpeaking(); live.current?.close(); };
   }, [id, nav]);
 
   useEffect(() => {
@@ -48,7 +60,7 @@ export default function Roleplay() {
     return () => clearInterval(t);
   }, [sess]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, phase]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [turns, phase, partial]);
 
   useEffect(() => {
     if (phase !== "recording") return;
@@ -56,6 +68,84 @@ export default function Roleplay() {
     return () => clearInterval(t);
   }, [phase]);
 
+  // ------------------------------------------------------------------ live (streaming + barge-in)
+  const onLive = useCallback((m: LiveMsg) => {
+    switch (m.type) {
+      case "vad":
+        if (m.state === "start") setPhase("user");
+        break;
+      case "transcript":
+        setPartial(m.text);
+        break;
+      case "learner_final":
+        setPartial("");
+        setHint(null);
+        setTurns((ts) => [...ts, { id: Date.now(), speaker: "learner", text: m.text }]);
+        setPhase("thinking");
+        break;
+      case "persona_delta":
+        setTurns((ts) => {
+          const last = ts[ts.length - 1];
+          if (last?.streaming) return [...ts.slice(0, -1), { ...last, text: last.text + m.text }];
+          return [...ts, { id: -m.epoch - 1, speaker: "persona", text: m.text, streaming: true }];
+        });
+        break;
+      case "audio":
+        setPhase("speaking");
+        break;
+      case "latency":
+        setLatency(m.first_audio_ms);
+        break;
+      case "interrupt":
+        setPhase("user");
+        setTurns((ts) => {
+          if (ts.some((t) => t.streaming)) return ts.map((t) => (t.streaming ? { ...t, streaming: false, interrupted: true } : t));
+          const last = ts[ts.length - 1]; // reply fully received but cut off while still playing
+          return last?.speaker === "persona" ? [...ts.slice(0, -1), { ...last, interrupted: true }] : ts;
+        });
+        break;
+      case "persona_done":
+        setTurns((ts) => {
+          const last = ts[ts.length - 1];
+          const done: UITurn = { id: Date.now(), speaker: "persona", text: m.text || last?.text || "", mood: m.mood, interrupted: !!m.interrupted };
+          if (last?.speaker === "persona" && (last.streaming || last.interrupted)) return [...ts.slice(0, -1), { ...done, text: done.text || last.text }];
+          return m.text ? [...ts, done] : ts;
+        });
+        if (m.mood) setMood(m.mood);
+        if (m.conversation_over) { setOver(true); live.current?.setMuted(true); }
+        setPhase((p) => (p === "thinking" ? "listening" : p));
+        break;
+      case "error":
+        setErr(m.message || m.code);
+        break;
+    }
+  }, []);
+
+  const startLive = async () => {
+    setErr("");
+    stopSpeaking();
+    const lv = new LiveVoice(id!, sess!.language, {
+      onMessage: onLive,
+      onPlaying: (p) => setPhase((ph) => (p ? "speaking" : ph === "speaking" ? "listening" : ph)),
+      onLevel: setLevel,
+      onClose: (reason) => { setLiveOn(false); if (!reason.startsWith("closed (1000")) setErr(`Live voice disconnected: ${reason}`); },
+    });
+    try {
+      await lv.start();
+      live.current = lv;
+      setLiveOn(true);
+      setPhase("listening");
+    } catch (e) {
+      lv.close();
+      setErr((e as Error).message || "Microphone permission denied.");
+    }
+  };
+
+  const stopLive = () => { live.current?.close(); live.current = null; setLiveOn(false); setPhase("idle"); };
+
+  const switchMode = (m: Mode) => { if (m !== "live") stopLive(); setMode(m); };
+
+  // ------------------------------------------------------------------ push-to-talk (REST)
   if (!sess) return <Loading />;
   const sc = sess.scenario!;
   const learnerTurns = turns.filter((t) => t.speaker === "learner").length;
@@ -74,6 +164,7 @@ export default function Roleplay() {
 
   const sendText = async (msg: string, audio_ms?: number) => {
     if (!msg.trim()) return;
+    if (mode === "live" && live.current) { live.current.sendText(msg); return; }
     setErr(""); setPhase("thinking");
     setTurns((ts) => [...ts, { id: -1, speaker: "learner", text: msg }]);
     try {
@@ -121,6 +212,7 @@ export default function Roleplay() {
 
   const finish = async () => {
     stopSpeaking();
+    stopLive();
     setPhase("evaluating");
     try { await api.post(`/sessions/${id}/end`); nav(`/report/${id}`, { replace: true }); }
     catch (e) { setErr((e as Error).message); setPhase("idle"); }
@@ -128,10 +220,17 @@ export default function Roleplay() {
 
   const onSubmit = (e: FormEvent) => { e.preventDefault(); const m = text; setText(""); sendText(m); };
   const fmt = (s: number) => `${s < 0 ? "-" : ""}${Math.floor(Math.abs(s) / 60)}:${String(Math.abs(s) % 60).padStart(2, "0")}`;
+  const busy = phase === "thinking" && mode === "ptt";
 
   if (phase === "evaluating") return (
     <div className="evaluating"><div className="spinner" /><h2>Analysing your conversation…</h2><p className="muted">Scoring against the rubric and preparing personalised coaching.</p></div>
   );
+
+  const phaseLabel: Record<Phase, string> = {
+    idle: over ? "Conversation ended" : "Your turn", recording: "Listening to you…", thinking: "Thinking…",
+    speaking: mode === "live" ? "Speaking… (just talk to interrupt)" : "Speaking…", evaluating: "", listening: over ? "Conversation ended" : "Listening — go ahead",
+    user: "You're speaking…",
+  };
 
   return (
     <div className="room">
@@ -140,29 +239,54 @@ export default function Roleplay() {
           <div><b>{sc.title}</b><small className="muted"> · {sc.learner_role}</small></div>
           <div className={`timer ${timeLeft < 60 ? "low" : ""}`}>⏱ {fmt(timeLeft)} · {learnerTurns}/{sc.max_turns} turns</div>
         </div>
+        <div className="mode-switch" role="tablist">
+          <button className={mode === "live" ? "active" : ""} disabled={!liveAvailable} onClick={() => switchMode("live")}
+            title={liveAvailable ? "Hands-free streaming voice — interrupt any time" : "Needs SARVAM_API_KEY on the server"}>🎧 Live (hands-free)</button>
+          <button className={mode === "ptt" ? "active" : ""} onClick={() => switchMode("ptt")}>🎙️ Push-to-talk</button>
+        </div>
         <div className={`persona-stage ${phase}`}>
           <div className="avatar xl" style={{ ["--pulse" as string]: phase === "speaking" ? 1 : 0 }}>{sc.persona_name.charAt(0)}</div>
           <h2>{sc.persona_name}</h2>
           <p className="muted">{sc.persona_role}</p>
           <div className="mood">{MOOD_EMOJI[mood] ?? "😐"} <span>{mood}</span></div>
-          <div className="phase-label">
-            {phase === "speaking" && "Speaking…"}{phase === "thinking" && "Thinking…"}{phase === "recording" && "Listening to you…"}{phase === "idle" && (over ? "Conversation ended" : "Your turn")}
-          </div>
+          <div className="phase-label">{phaseLabel[phase]}</div>
+          {mode === "live" && latency != null && <small className="muted">response latency {latency} ms</small>}
         </div>
-        <div className="controls">
-          <button className={`mic ${phase === "recording" ? "rec" : ""}`} onClick={toggleMic} disabled={phase === "thinking" || over}
-            style={{ boxShadow: phase === "recording" ? `0 0 0 ${6 + level * 24}px rgba(239,68,68,.25)` : undefined }}
-            aria-label={phase === "recording" ? "Stop and send" : "Start speaking"}>
-            {phase === "recording" ? "■" : "🎙️"}
-          </button>
-          <div className="control-side">
-            <button className="ghost" onClick={getHint} disabled={phase !== "idle" || over}>💡 Coach hint</button>
-            <button className="danger" onClick={finish} disabled={phase === "thinking" || learnerTurns === 0}>End & get feedback</button>
+
+        {mode === "live" ? (
+          <div className="controls">
+            {!liveOn ? (
+              <button className="mic" onClick={startLive} disabled={over} aria-label="Start live conversation">🎧</button>
+            ) : (
+              <button className={`mic live ${phase === "user" ? "rec" : ""}`} onClick={() => { const m = !muted; setMuted(m); live.current?.setMuted(m); }}
+                style={{ boxShadow: !muted ? `0 0 0 ${4 + level * 26}px rgba(91,75,255,.22)` : undefined }} aria-label={muted ? "Unmute" : "Mute"}>
+                {muted ? "🔇" : "🎙️"}
+              </button>
+            )}
+            <div className="control-side">
+              {liveOn && phase === "speaking" && <button className="ghost" onClick={() => live.current?.interrupt()}>✋ Interrupt</button>}
+              <button className="ghost" onClick={getHint} disabled={over}>💡 Coach hint</button>
+              <button className="danger" onClick={finish} disabled={learnerTurns === 0}>End & get feedback</button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="controls">
+            <button className={`mic ${phase === "recording" ? "rec" : ""}`} onClick={toggleMic} disabled={busy || over}
+              style={{ boxShadow: phase === "recording" ? `0 0 0 ${6 + level * 24}px rgba(239,68,68,.25)` : undefined }}
+              aria-label={phase === "recording" ? "Stop and send" : "Start speaking"}>
+              {phase === "recording" ? "■" : "🎙️"}
+            </button>
+            <div className="control-side">
+              <button className="ghost" onClick={getHint} disabled={phase !== "idle" || over}>💡 Coach hint</button>
+              <button className="danger" onClick={finish} disabled={busy || learnerTurns === 0}>End & get feedback</button>
+            </div>
+          </div>
+        )}
+        {mode === "live" && !liveOn && !over && <p className="muted center-text">Tap 🎧 to start. Talk naturally — the persona answers when you pause, and you can interrupt it any time. Headphones recommended.</p>}
+
         <form className="text-input" onSubmit={onSubmit}>
-          <input placeholder="…or type your reply" value={text} onChange={(e) => setText(e.target.value)} disabled={phase === "thinking" || phase === "recording" || over} />
-          <button className="primary" disabled={!text.trim() || phase === "thinking" || over}>Send</button>
+          <input placeholder="…or type your reply" value={text} onChange={(e) => setText(e.target.value)} disabled={busy || phase === "recording" || over || (mode === "live" && !liveOn)} />
+          <button className="primary" disabled={!text.trim() || busy || over || (mode === "live" && !liveOn)}>Send</button>
         </form>
         {err && <div className="error">{err}</div>}
         {over && <div className="banner">The conversation has concluded. <button className="primary" onClick={finish}>Get my feedback →</button></div>}
@@ -172,11 +296,12 @@ export default function Roleplay() {
         <h3>Live transcript</h3>
         <div className="objective"><small>Objective</small><p>{sc.learner_objective}</p></div>
         {turns.map((t, i) => (
-          <div key={`${t.id}-${i}`} className={`bubble ${t.speaker}`}>
-            <small>{t.speaker === "persona" ? sc.persona_name : "You"}{t.mood && t.speaker === "persona" ? ` · ${MOOD_EMOJI[t.mood] ?? ""}` : ""}</small>
-            <p>{t.text}</p>
+          <div key={`${t.id}-${i}`} className={`bubble ${t.speaker} ${t.interrupted ? "cut" : ""}`}>
+            <small>{t.speaker === "persona" ? sc.persona_name : "You"}{t.mood && t.speaker === "persona" ? ` · ${MOOD_EMOJI[t.mood] ?? ""}` : ""}{t.interrupted ? " · interrupted" : ""}</small>
+            <p>{t.text}{t.streaming && <span className="caret">▍</span>}</p>
           </div>
         ))}
+        {partial && <div className="bubble learner partial"><small>You (live)</small><p>{partial}</p></div>}
         {phase === "thinking" && <div className="bubble persona typing"><span /><span /><span /></div>}
         <div ref={bottom} />
       </section>
