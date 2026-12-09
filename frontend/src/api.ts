@@ -44,6 +44,7 @@ export interface Evaluation {
   scoring?: Scoring; delivery?: { score: number; components: DeliveryComponent[] };
   competencies?: Record<string, number>; improvement_plan?: PlanItem[]; comparison?: Comparison | null;
   focus?: string | null; feedback_language?: string;
+  review?: { reviewer: string; ai_score: number; adjusted_score: number | null; reason: string; summary: string };
 }
 export interface Metrics {
   talk_ratio: number; questions_asked: number; filler_count: number; filler_words: Record<string, number>;
@@ -72,6 +73,7 @@ export interface Certificate {
   issued_at: string; updated_at: string; status: "valid" | "revoked"; issuer: string; verify_url: string;
   id?: string; user_id?: string; scenario_id?: string; session_id?: string | null; team?: string; revoked_reason?: string;
   competencies?: Record<string, { label: string; score: number }>; action?: "issued" | "upgraded";
+  kind?: "scenario" | "path"; path_id?: string | null;
 }
 
 export class ApiError extends Error {

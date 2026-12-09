@@ -13,8 +13,8 @@ from sqlmodel import Session
 
 from .config import settings
 from .db import engine, init_db
-from .routers import (analytics, assignments, auth, certificates, i18n, identity, live, lms, saml, scenarios, scim,
-                      sessions, sso)
+from .routers import (analytics, assignments, auth, calls, certificates, i18n, identity, live, lms, notifications, paths,
+                      reviews, saml, scenarios, scim, sessions, sso)
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -52,7 +52,8 @@ app.add_exception_handler(scim.ScimError, scim.scim_error_response)  # SCIM clie
 
 
 for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router,
-          certificates.router, lms.router, sso.router, saml.router, identity.router, scim.router):
+          certificates.router, lms.router, sso.router, saml.router, identity.router, scim.router,
+          reviews.router, notifications.router, paths.router, calls.router):
     app.include_router(r)
 
 

@@ -13,10 +13,11 @@ from sqlmodel import Session, select
 from .. import audit
 from ..db import get_db
 from ..config import settings
-from ..models import Assignment, Certificate, Role, RoleplaySession, Scenario, Turn, User, utcnow
+from ..models import (Assignment, Certificate, Notification, ReviewComment, Role, RoleplaySession, Scenario, SessionReview, Turn,
+                      User, utcnow, LearningPath)
 from ..responses import ok
 from ..security import current_user
-from ..services import llm, sarvam, scoring, xapi
+from ..services import llm, paths, sarvam, scoring, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 
@@ -193,7 +194,8 @@ async def start_session(body: StartIn, user: User = Depends(current_user), db: S
         raise HTTPException(400, {"code": "CONSENT_REQUIRED",
                                   "message": "Consent is required to process your voice and store the transcript for scoring."})
     s = db.get(Scenario, body.scenario_id)
-    if not s or (not s.is_published and user.role == Role.LEARNER):
+    if not s or (s.private_to and s.private_to != user.id) or \
+            (not s.is_published and user.role == Role.LEARNER and s.private_to != user.id):
         raise HTTPException(404, "Scenario not found")
     if body.assignment_id:
         a = db.get(Assignment, body.assignment_id)
@@ -307,6 +309,8 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
             a.status = "PASSED" if rs.overall_score >= a.min_score else "ATTEMPTED"
             db.add(a)
     issued = issue_if_passed(db, rs, evaluation)
+    db.flush()
+    path_updates = paths.on_scored(db, user.id, rs.scenario_id)
     db.commit()
     ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
                      detail=f"score={rs.overall_score}")
@@ -318,6 +322,14 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
         audit.emit(db, f"CERTIFICATE_{action.upper()}", actor=user.id, target=cert.id, session_id=rs.id,
                    detail=f"score={cert.score} level={cert.level}")
         out["certificate"] = {**cert_out(cert, user, s, base), "action": action}
+    out["path_updates"] = []
+    for u in path_updates:
+        cert = u.pop("_cert", None)
+        out["path_updates"].append(u)
+        if u["event"] == "completed":
+            audit.emit(db, "PATH_COMPLETED", actor=user.id, target=u["path_id"], detail=f"avg={u['average_score']}")
+            if settings.lrs_enabled and (p := db.get(LearningPath, u["path_id"])):
+                _push_xapi(xapi.path_statements(p, user, cert, u["average_score"], settings.public_base_url or base), p.id)
     if settings.lrs_enabled:
         _push_xapi(xapi.session_statements(rs, user, s, issued[0] if issued else None, settings.public_base_url or base), rs.id)
     return ok(out, audit_ref=ref, session_id=rs.id)
@@ -366,6 +378,13 @@ def get_session(session_id: str, user: User = Depends(current_user), db: Session
 def delete_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Learner exercises their right to erase a session transcript and report."""
     rs = _load_owned(db, session_id, user)
+    for c in db.exec(select(ReviewComment).where(ReviewComment.session_id == rs.id)).all():
+        db.delete(c)
+    if (rv := db.get(SessionReview, rs.id)):
+        db.delete(rv)
+    for n in db.exec(select(Notification).where(Notification.link == f"/report/{rs.id}")).all():
+        db.delete(n)
+    db.flush()
     for t in _history(db, rs.id):
         db.delete(t)
     for c in db.exec(select(Certificate).where(Certificate.session_id == rs.id)).all():

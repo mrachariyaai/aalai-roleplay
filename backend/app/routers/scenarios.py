@@ -125,6 +125,7 @@ def list_scenarios(category: Optional[str] = None, difficulty: Optional[str] = N
     query = select(Scenario)
     if not (include_drafts and user.role in (Role.MANAGER, Role.ADMIN)):
         query = query.where(Scenario.is_published == True)  # noqa: E712
+    query = query.where(Scenario.private_to == None)  # noqa: E711  (personal practice scenarios stay personal)
     if category:
         query = query.where(Scenario.category == category)
     if difficulty:
@@ -148,7 +149,8 @@ def list_scenarios(category: Optional[str] = None, difficulty: Optional[str] = N
 def get_scenario(scenario_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Scenario detail."""
     s = db.get(Scenario, scenario_id)
-    if not s or (not s.is_published and user.role == Role.LEARNER):
+    if not s or (s.private_to and s.private_to != user.id) or \
+            (not s.is_published and user.role == Role.LEARNER and s.private_to != user.id):
         raise HTTPException(404, "Scenario not found")
     return ok(scenario_out(s))
 

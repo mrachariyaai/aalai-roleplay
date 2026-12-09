@@ -19,6 +19,13 @@ import Lms from "./pages/Lms";
 import LmsLaunch from "./pages/LmsLaunch";
 import Identity from "./pages/Identity";
 import SsoCallback from "./pages/SsoCallback";
+import Reviews from "./pages/Reviews";
+import Paths from "./pages/Paths";
+import PathDetail from "./pages/PathDetail";
+import PathBuilder from "./pages/PathBuilder";
+import Calls from "./pages/Calls";
+import CallReport from "./pages/CallReport";
+import Bell from "./components/Bell";
 
 function Shell() {
   const { user, meta, loading, logout, setLanguage } = useApp();
@@ -34,11 +41,14 @@ function Shell() {
         <div className="logo">aalai<span>roleplay</span></div>
         <nav>
           <NavLink to="/" end>🎭 {t("Practice Library")}</NavLink>
+          <NavLink to="/paths">🧭 {t("Learning paths")}</NavLink>
           <NavLink to="/assignments">📌 {t("Assignments")}</NavLink>
           <NavLink to="/progress">📈 {t("My Progress")}</NavLink>
           <NavLink to="/history">🗂️ {t("Session History")}</NavLink>
+          <NavLink to="/calls">📞 {t("Real calls")}</NavLink>
           <NavLink to="/certificates">🎓 {t("Certificates")}</NavLink>
           {isMgr && <div className="nav-section">{t("Manage")}</div>}
+          {isMgr && <NavLink to="/reviews">🧑‍🏫 {t("Review queue")}</NavLink>}
           {isMgr && <NavLink to="/team">👥 {t("Team Analytics")}</NavLink>}
           {isMgr && <NavLink to="/builder">🛠️ {t("Scenario Builder")}</NavLink>}
           {isMgr && <NavLink to="/lms">🔌 {t("LMS Integration")}</NavLink>}
@@ -46,6 +56,7 @@ function Shell() {
           {user.role === "admin" && <NavLink to="/audit">🔐 {t("Audit Log")}</NavLink>}
         </nav>
         <div className="sidebar-foot">
+          <Bell />
           {meta && (
             <div className="providers">
               <span className={meta.providers.llm === "openai" ? "on" : "off"}>LLM: {meta.providers.llm === "openai" ? `OpenAI ${meta.providers.model}` : "demo mode"}</span>
@@ -71,6 +82,13 @@ function Shell() {
           <Route path="/history" element={<History />} />
           <Route path="/assignments" element={<Assignments />} />
           <Route path="/certificates" element={<Certificates />} />
+          <Route path="/paths" element={<Paths />} />
+          <Route path="/paths/:id" element={<PathDetail />} />
+          <Route path="/calls" element={<Calls />} />
+          <Route path="/calls/:id" element={<CallReport />} />
+          {isMgr && <Route path="/paths/new" element={<PathBuilder />} />}
+          {isMgr && <Route path="/paths/:id/edit" element={<PathBuilder />} />}
+          {isMgr && <Route path="/reviews" element={<Reviews />} />}
           <Route path="/verify/:code" element={<Verify />} />
           <Route path="/sso/callback" element={<SsoCallback />} />
           <Route path="/lms/launch/:scenarioId" element={<LmsLaunch />} />

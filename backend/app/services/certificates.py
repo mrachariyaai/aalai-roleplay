@@ -9,7 +9,7 @@ from typing import Any, Optional
 from sqlmodel import Session, select
 
 from ..config import settings
-from ..models import Certificate, RoleplaySession, Scenario, User, utcnow
+from ..models import Certificate, LearningPath, RoleplaySession, Scenario, User, utcnow
 from . import scoring
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
@@ -39,8 +39,8 @@ def issue_if_passed(db: Session, rs: RoleplaySession, evaluation: dict[str, Any]
     if not sc.get("passed") or rs.overall_score is None:
         return None
     comps = evaluation.get("competencies") or {}
-    cert = db.exec(select(Certificate).where(Certificate.user_id == rs.user_id,
-                                             Certificate.scenario_id == rs.scenario_id)).first()
+    cert = db.exec(select(Certificate).where(Certificate.user_id == rs.user_id, Certificate.scenario_id == rs.scenario_id,
+                                             Certificate.path_id == None)).first()  # noqa: E711
     if cert and not cert.revoked and cert.score >= rs.overall_score:
         return None
     action = "issued" if cert is None or cert.revoked else "upgraded"
@@ -58,19 +58,62 @@ def issue_if_passed(db: Session, rs: RoleplaySession, evaluation: dict[str, Any]
     return cert, action
 
 
+def best_passing_session(db: Session, user_id: str, scenario_id: str) -> Optional[RoleplaySession]:
+    """The learner's highest-scoring passed session of a scenario (after any manager adjustments)."""
+    best = None
+    for r in db.exec(select(RoleplaySession).where(RoleplaySession.user_id == user_id, RoleplaySession.scenario_id == scenario_id,
+                                                   RoleplaySession.status == "COMPLETED")).all():
+        sc = (json.loads(r.evaluation_json or "{}").get("scoring") or {})
+        if sc.get("passed") and r.overall_score is not None and (best is None or r.overall_score > best.overall_score):
+            best = r
+    return best
+
+
+def resync_scenario_certificate(db: Session, user_id: str, scenario_id: str, reason: str) -> Optional[tuple[Certificate, str]]:
+    """Re-derive a scenario certificate from the learner's sessions after a score changed (e.g. a manager review).
+
+    Returns (certificate, "issued" | "updated" | "revoked") or None when nothing changed. Does not commit."""
+    cert = db.exec(select(Certificate).where(Certificate.user_id == user_id, Certificate.scenario_id == scenario_id,
+                                             Certificate.path_id == None)).first()  # noqa: E711
+    best = best_passing_session(db, user_id, scenario_id)
+    if best is None:
+        if cert and not cert.revoked:
+            cert.revoked, cert.revoked_reason, cert.updated_at = True, reason, utcnow()
+            db.add(cert)
+            return cert, "revoked"
+        return None
+    if cert and not cert.revoked and cert.session_id == best.id and cert.score == round(best.overall_score, 1):
+        return None
+    ev = json.loads(best.evaluation_json or "{}")
+    if cert is None or cert.revoked:
+        return issue_if_passed(db, best, ev)
+    sc = ev.get("scoring") or {}
+    cert.session_id, cert.score = best.id, round(best.overall_score, 1)
+    cert.level = sc.get("level") or scoring.level_for(best.overall_score)
+    cert.competencies_json = json.dumps(ev.get("competencies") or {})
+    cert.updated_at = utcnow()
+    db.add(cert)
+    return cert, "updated"
+
+
 def cert_out(c: Certificate, user: Optional[User], scenario: Optional[Scenario], base: str = "",
-             public: bool = False) -> dict[str, Any]:
-    """Serialise. The public form (verification page) leaves out internal ids and competency detail."""
+             public: bool = False, path: Optional[LearningPath] = None) -> dict[str, Any]:
+    """Serialise. The public form (verification page) leaves out internal ids and competency detail.
+
+    A learning-path certificate carries the path's title in scenario_title and kind="path"."""
     comps = json.loads(c.competencies_json or "{}")
+    title = path.title if path else scenario.title if scenario else ""
     d: dict[str, Any] = {
-        "code": c.code, "learner_name": user.name if user else "", "scenario_title": scenario.title if scenario else "",
-        "category": scenario.category if scenario else "", "score": c.score, "level": c.level, "pass_mark": c.pass_mark,
+        "code": c.code, "learner_name": user.name if user else "", "scenario_title": title,
+        "kind": "path" if c.path_id else "scenario",
+        "category": "learning_path" if c.path_id else scenario.category if scenario else "", "score": c.score, "level": c.level, "pass_mark": c.pass_mark,
         "issued_at": c.issued_at.isoformat(), "updated_at": c.updated_at.isoformat(),
         "status": "revoked" if c.revoked else "valid", "issuer": settings.org_name,
         "verify_url": verify_url(c.code, base),
     }
     if not public:
         d.update({"id": c.id, "user_id": c.user_id, "scenario_id": c.scenario_id, "session_id": c.session_id,
+                  "path_id": c.path_id,
                   "team": user.team if user else "", "revoked_reason": c.revoked_reason,
                   "competencies": {k: {"label": scoring.COMPETENCIES[k]["label"], "score": v}
                                    for k, v in comps.items() if k in scoring.COMPETENCIES}})
@@ -112,10 +155,11 @@ def render_pdf(data: dict[str, Any]) -> bytes:
     c.setFillColor(muted); c.setFont(regular, 14); c.drawCentredString(W / 2, H - 190, "This certifies that")
     c.setFillColor(ink); c.setFont(name_font, 32); c.drawCentredString(W / 2, H - 235, data["learner_name"] or "—")
     c.setFillColor(muted); c.setFont(regular, 14)
-    c.drawCentredString(W / 2, H - 275, "has successfully completed the AI roleplay simulation")
+    c.drawCentredString(W / 2, H - 275, "has successfully completed the learning path" if data.get("kind") == "path"
+                        else "has successfully completed the AI roleplay simulation")
     c.setFillColor(ink); c.setFont(bold, 20); c.drawCentredString(W / 2, H - 308, data["scenario_title"][:80])
     c.setFillColor(brand); c.setFont(bold, 16)
-    c.drawCentredString(W / 2, H - 345, f"Score {_r(data['score'])}/100   ·   Level: {data['level']}   ·   Pass mark {data['pass_mark']}")
+    c.drawCentredString(W / 2, H - 345, f"{'Average score' if data.get('kind') == 'path' else 'Score'} {_r(data['score'])}/100   ·   Level: {data['level']}   ·   Pass mark {data['pass_mark']}")
 
     comps = data.get("competencies") or {}
     if comps:

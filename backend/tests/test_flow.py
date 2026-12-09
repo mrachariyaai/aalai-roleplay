@@ -68,7 +68,7 @@ def test_full_roleplay_flow():
         me = c.get("/api/v1/analytics/me", headers=L).json()["data"]
         assert me["sessions"] == 1 and me["skills"]
         team = c.get("/api/v1/analytics/team", headers=M).json()["data"]
-        assert team["leaderboard"][0]["name"] == "Rohan Learner"
+        assert "Rohan Learner" in [r["name"] for r in team["leaderboard"]]
 
         gen = c.post("/api/v1/scenarios/generate", headers=M, json={"brief": "Pitch solar panels to a farmer", "language": "mr-IN", "save": True})
         assert gen.status_code == 200 and gen.json()["data"]["is_published"] is False

@@ -5,6 +5,7 @@ import { useApp } from "../context";
 import { useT } from "../i18n";
 import { reportToLms } from "../lms";
 import { Badge, Bar, Card, Delta, LevelBadge, Loading, ScoreRing, Stat, MOOD_EMOJI, unq } from "../components/ui";
+import { CommentBox, CommentThread, ReviewBanner, ReviewData, ReviewPanel } from "../components/Coaching";
 
 const OUTCOME: Record<string, [string, string]> = {
   achieved: ["Objective achieved", "good"], partially_achieved: ["Partially achieved", "medium"], not_achieved: ["Not achieved", "hard"],
@@ -17,7 +18,10 @@ export default function Report() {
   const t = useT();
   const nav = useNavigate();
   const [s, setS] = useState<SessionData | null>(null);
-  useEffect(() => { api.get<SessionData>(`/sessions/${id}`).then(setS); }, [id]);
+  const [rv, setRv] = useState<ReviewData | null>(null);
+  const [commenting, setCommenting] = useState<number | null>(null);
+  const loadReview = () => api.get<ReviewData>(`/sessions/${id}/review`).then(setRv).catch(() => {});
+  useEffect(() => { api.get<SessionData>(`/sessions/${id}`).then(setS); loadReview(); }, [id]);
   const [sentToLms, setSentToLms] = useState(false);
   useEffect(() => {  // launched from a SCORM package: hand the result back to the LMS
     if (!s?.evaluation || s.learner?.id !== user?.id || s.status !== "COMPLETED") return;
@@ -35,6 +39,14 @@ export default function Report() {
   const [outLabel, outTone] = OUTCOME[e.outcome] ?? [e.outcome, ""];
   const scoring = e.scoring;
   const plan = e.improvement_plan ?? [];
+
+  const addComment = async (body: string, kind: string, turn_id: number | null = null) => {
+    await api.post(`/sessions/${id}/comments`, { body, kind, turn_id }); setCommenting(null); loadReview();
+  };
+  const delComment = async (c: { id: string }) => { await api.del(`/sessions/${id}/comments/${c.id}`); loadReview(); };
+  const reviewed = async () => { setS(await api.get<SessionData>(`/sessions/${id}`)); loadReview(); };
+  const general = (rv?.comments ?? []).filter((c) => c.turn_id == null);
+  const canKind = !mine;
 
   const del = async () => {
     if (!confirm(t("Delete this session's transcript and report permanently?"))) return;
@@ -57,6 +69,7 @@ export default function Report() {
         {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}${plan[0] ? `?focus=${plan[0].competency}` : ""}`}>↻ {t("Practise again")}</Link><button className="ghost" onClick={del}>{t("Delete")}</button></div>}
       </header>
 
+      {rv?.review && <ReviewBanner r={rv.review} />}
       {sentToLms && <div className="banner">📤 {t("Your result has been sent to your learning platform.")}</div>}
       {s.certificate && s.certificate.status === "valid" && mine && (
         <div className="banner cert-banner">🎓 <b>{t("Certificate earned!")}</b> {t("You passed this scenario.")}
@@ -155,6 +168,16 @@ export default function Report() {
         </Card>
       )}
 
+      {rv?.can_review && <ReviewPanel sessionId={s.id} data={rv} aiScore={e.review?.ai_score ?? s.overall_score ?? 0} onSaved={reviewed} />}
+
+      <Card>
+        <h3>💬 {t("Coaching conversation")}</h3>
+        <p className="muted"><small>{mine ? t("Ask your manager a question, or reply to their comments. Comment on a single line from the transcript below.")
+          : t("Leave feedback for the learner. Use the 💬 button on a transcript line to comment on that moment.")}</small></p>
+        <CommentThread items={general} me={user?.id} onDelete={delComment} />
+        <CommentBox onSend={(b, k) => addComment(b, k)} canKind={canKind} />
+      </Card>
+
       <Card>
         <h3>{t("Transcript")}</h3>
         {(s.turns ?? []).map((tn, i) => {
@@ -164,6 +187,10 @@ export default function Report() {
               <small>{tn.speaker === "persona" ? sc.persona_name : (mine ? t("You") : s.learner?.name)}{tn.mood ? ` · ${MOOD_EMOJI[tn.mood] ?? ""} ${t(tn.mood)}` : ""}</small>
               <p>{tn.text}</p>
               {km && <div className="km-note">{km.type === "positive" ? "👍" : "⚠️"} {km.comment}</div>}
+              <CommentThread items={(rv?.comments ?? []).filter((c) => c.turn_id === tn.id)} me={user?.id} onDelete={delComment} />
+              {commenting === tn.id
+                ? <CommentBox autoFocus canKind={canKind} onSend={(b, k) => addComment(b, k, tn.id)} onCancel={() => setCommenting(null)} />
+                : <button className="link small turn-comment" onClick={() => setCommenting(tn.id)}>💬 {t("Comment")}</button>}
             </div>
           );
         })}
@@ -178,7 +205,7 @@ function CompareLine({ c }: { c: Comparison }) {
   return <p className="compare">{t("Last attempt")}: <b>{Math.round(c.previous_score)}</b> <Delta value={c.overall_delta} /></p>;
 }
 
-function PlanCard({ p, rank, scenarioId, mine }: { p: PlanItem; rank: number; scenarioId: string; mine: boolean }) {
+export function PlanCard({ p, rank, scenarioId, mine }: { p: PlanItem; rank: number; scenarioId: string; mine: boolean }) {
   const t = useT();
   return (
     <Card className={`plan-card ${p.is_focus ? "focus" : ""}`}>

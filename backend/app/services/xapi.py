@@ -9,7 +9,7 @@ from typing import Any, Optional
 import httpx
 
 from ..config import LANGUAGES, settings
-from ..models import Certificate, RoleplaySession, Scenario, User
+from ..models import Certificate, LearningPath, RoleplaySession, Scenario, User
 
 log = logging.getLogger("aalai.xapi")
 
@@ -86,6 +86,33 @@ def session_statements(rs: RoleplaySession, u: User, s: Scenario, cert: Optional
     if cert and cert.session_id == rs.id and not cert.revoked:
         out.append(stmt("earned", {**result, "extensions": {**result["extensions"], f"{EXT}/certificate": cert.code,
                                                              f"{EXT}/verify_url": f"{_base(base)}/verify/{cert.code}"}}))
+    return out
+
+
+def path_statements(p: LearningPath, u: User, cert: Optional[Certificate], average: Optional[float],
+                    base: str = "") -> list[dict[str, Any]]:
+    """`completed` (and `earned` with the certificate) for a finished learning path."""
+    obj = {"objectType": "Activity", "id": f"{_base(base)}/paths/{p.id}",
+           "definition": {"type": "http://adlnet.gov/expapi/activities/course", "name": {"en-US": p.title},
+                          "description": {"en-US": p.description[:500]}}}
+    result: dict[str, Any] = {"completion": True, "success": True}
+    if average is not None:
+        result["score"] = {"scaled": round(average / 100, 4), "raw": round(average, 1), "min": 0, "max": 100}
+    ts = (cert.updated_at if cert else None)
+    key = f"path:{p.id}:{u.id}"
+
+    def stmt(verb: str, res: dict[str, Any]) -> dict[str, Any]:
+        s = {"id": str(uuid.uuid5(_NS, f"{key}:{verb}")), "actor": actor(u),
+             "verb": {"id": VERB[verb], "display": {"en-US": verb}}, "object": obj, "result": res,
+             "context": {"platform": f"{settings.org_name} Roleplay", "registration": str(uuid.uuid5(_NS, key))}}
+        if ts:
+            s["timestamp"] = ts.isoformat()
+        return s
+
+    out = [stmt("completed", result)]
+    if cert and not cert.revoked:
+        out.append(stmt("earned", {**result, "extensions": {f"{EXT}/certificate": cert.code,
+                                                            f"{EXT}/verify_url": f"{_base(base)}/verify/{cert.code}"}}))
     return out
 
 

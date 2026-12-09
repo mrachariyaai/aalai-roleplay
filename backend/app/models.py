@@ -73,6 +73,8 @@ class Scenario(SQLModel, table=True):
     is_published: bool = True
     created_by: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
+    # A learner's personal practice scenario (e.g. generated from one of their real calls): hidden from the library.
+    private_to: Optional[str] = Field(default=None, index=True)
 
     @property
     def rubric(self) -> list[dict[str, Any]]:
@@ -169,6 +171,8 @@ class Certificate(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
     revoked: bool = False
     revoked_reason: str = ""
+    # Set for a learning-path certificate (scenario_id is then the path's final step).
+    path_id: Optional[str] = Field(default=None, index=True)
 
 
 class UserIdentity(SQLModel, table=True):
@@ -240,3 +244,100 @@ class ScimGroup(SQLModel, table=True):
 class ScimGroupMember(SQLModel, table=True):
     group_id: str = Field(foreign_key="scimgroup.id", primary_key=True)
     user_id: str = Field(foreign_key="user.id", primary_key=True)
+
+
+# ----------------------------------------------------------------------------- coaching
+class ReviewComment(SQLModel, table=True):
+    """A coaching comment on a session, optionally pinned to one transcript turn. Learners can reply."""
+
+    id: str = Field(default_factory=lambda: new_id("cmt"), primary_key=True)
+    session_id: str = Field(index=True, foreign_key="roleplaysession.id")
+    turn_id: Optional[int] = Field(default=None, foreign_key="turn.id")
+    author_id: str = Field(foreign_key="user.id")
+    kind: str = "comment"  # comment | praise | improve
+    body: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class SessionReview(SQLModel, table=True):
+    """A manager's sign-off on a session; may adjust the AI score (the AI score is kept)."""
+
+    session_id: str = Field(primary_key=True, foreign_key="roleplaysession.id")
+    reviewer_id: str = Field(foreign_key="user.id")
+    ai_score: Optional[float] = None
+    adjusted_score: Optional[float] = None
+    reason: str = ""
+    summary: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class Notification(SQLModel, table=True):
+    """In-app notification (bell)."""
+
+    id: str = Field(default_factory=lambda: new_id("ntf"), primary_key=True)
+    user_id: str = Field(index=True, foreign_key="user.id")
+    kind: str  # review | comment | path_assigned | path_step | path_completed | call_ready
+    title: str
+    body: str = ""
+    link: str = ""
+    read: bool = Field(default=False, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+# ----------------------------------------------------------------------------- learning paths
+class LearningPath(SQLModel, table=True):
+    """An ordered sequence of scenarios; each step unlocks when the previous one is passed."""
+
+    id: str = Field(default_factory=lambda: new_id("path"), primary_key=True)
+    title: str
+    description: str = ""
+    team: Optional[str] = Field(default=None, index=True)  # None = everyone
+    pass_mark: int = 70  # default per step
+    is_published: bool = True
+    created_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PathStep(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: new_id("step"), primary_key=True)
+    path_id: str = Field(index=True, foreign_key="learningpath.id")
+    position: int
+    scenario_id: str = Field(foreign_key="scenario.id")
+    min_score: Optional[int] = None  # overrides the path pass mark
+
+
+class PathEnrollment(SQLModel, table=True):
+    __table_args__ = (UniqueConstraint("path_id", "user_id", name="uq_enrollment_path_user"),)
+
+    id: str = Field(default_factory=lambda: new_id("enr"), primary_key=True)
+    path_id: str = Field(index=True, foreign_key="learningpath.id")
+    user_id: str = Field(index=True, foreign_key="user.id")
+    assigned_by: Optional[str] = None
+    due_date: Optional[datetime] = None
+    status: str = "IN_PROGRESS"  # IN_PROGRESS | COMPLETED
+    steps_passed: int = 0
+    started_at: datetime = Field(default_factory=utcnow)
+    completed_at: Optional[datetime] = None
+
+
+# ----------------------------------------------------------------------------- real-call analysis
+class CallAnalysis(SQLModel, table=True):
+    """A real conversation (uploaded recording or transcript) scored on the same rubric as roleplays."""
+
+    id: str = Field(default_factory=lambda: new_id("call"), primary_key=True)
+    user_id: str = Field(index=True, foreign_key="user.id")
+    title: str
+    source: str = "transcript"  # audio | transcript
+    category: str = "sales"
+    language: str = "en-IN"
+    rubric_scenario_id: Optional[str] = Field(default=None, foreign_key="scenario.id")
+    status: str = Field(default="PROCESSING", index=True)  # PROCESSING | READY | FAILED
+    error: str = ""
+    duration_seconds: Optional[int] = None
+    turns_json: str = "[]"  # [{"speaker": "learner"|"persona", "text"}]
+    evaluation_json: Optional[str] = None
+    overall_score: Optional[float] = None
+    practice_scenario_id: Optional[str] = Field(default=None, foreign_key="scenario.id")
+    redacted: int = 0  # number of personal details masked
+    created_at: datetime = Field(default_factory=utcnow)

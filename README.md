@@ -25,6 +25,9 @@ track team skill gaps.
 | Conversation metrics | Talk ratio, questions asked, filler words (11 languages + English fillers inside Indic speech), words/minute, longest monologue, interruptions, duration. |
 | My progress | Level, competency profile with trend, a personal development plan, score trend, per-category scores, history. |
 | Manager tools | Scenario Builder (full persona + rubric editor, Sarvam voice preview), **AI scenario generator** from a one-line brief, assignments with due date and pass score, team analytics (leaderboard, competency gaps, **skill heatmap** learner × competency, hardest scenarios, recent sessions → review any report). |
+| **Coaching & review** | Managers get a review queue of their team's sessions. They comment on single transcript lines (comment, praise or improve), the learner replies, and the manager signs off with written feedback. A manager can adjust the AI score with a reason; the AI score is kept, and pass status, assignments, certificates and learning paths follow the new score. An in-app notification bell covers reviews, replies, paths and calls. |
+| **Learning paths** | Ordered scenarios with a pass mark per step. Each step unlocks when the one before is passed, and practice done earlier counts. Self-enrol or manager-assign with a due date, follow team progress, and earn a path certificate (PDF, public verification, xAPI `completed`/`earned`) on completion. |
+| **Real call analysis** | Upload a real call recording (MP3/WAV/M4A…, up to 60 min) or a transcript (TXT, or VTT/SRT from Zoom, Teams, Meet, Gong). It is scored on the same rubric as roleplays: improvement plan, customer profile, and each objection with how it was handled. One click turns the customer into a personal practice roleplay. Phone numbers, emails, UPI ids, card, Aadhaar and PAN numbers are masked; recordings are discarded after transcription. |
 | **Certificates** | Issued automatically when a learner passes a scenario (upgraded if they later score higher): PDF with QR code, public verification page `/verify/<code>`, manager revocation. |
 | **LMS export** | xAPI statements sent live to any LRS (completed, passed/failed, earned), JSON export, CSV completions for bulk upload, and a SCORM 1.2 package per scenario that runs inside any SCORM LMS and reports score + pass/fail back. |
 | **Single sign-on** | OpenID Connect with Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak or any OIDC provider: just-in-time accounts, roles and team from IdP groups/claims, domain allowlist, optional SSO-only mode; works inside LMS iframes via a popup. |
@@ -226,6 +229,32 @@ Attributes the app does not store (`title`, phone numbers, passwords) are accept
 SCIM error schema; every change is audited with actor `scim:<token name>`. Admins can deactivate or reactivate
 anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
 
+## Coaching, learning paths and real calls
+
+- **Review & coaching:** the **Review queue** page (managers/admins) lists completed sessions to review. On a report, managers
+  can:
+  - comment on any transcript line, or on the session as a whole;
+  - sign off with written feedback;
+  - set their own score. A reason is required, and the AI score stays visible next to it.
+
+  Changing the score re-runs pass/fail, the assignment status, the scenario certificate (issued, updated, or revoked if
+  the session no longer passes) and learning-path progress. xAPI statements already sent to an LRS are not re-sent.
+- **Learning paths:** managers build paths from published scenarios on **Learning paths → New path** and assign them to
+  learners with a due date. Progress comes from the learner's best completed score per scenario. Only the run of passed
+  steps from step 1 counts; a step passed out of order shows as passed but doesn't unlock the next one.
+  Finishing a path issues a path certificate scored on the average of the steps.
+- **Real call analysis:**
+  - **Transcripts:** `Name: text` lines, WebVTT `<v Name>`, SRT and Otter-style exports are parsed, and you choose which
+    speaker you are (or let the AI decide).
+  - **Recordings:** split into 25-second chunks with ffmpeg (which must be on the server), transcribed with Sarvam
+    (code-mixed mode), then split into rep / customer turns by the LLM.
+  - **Scoring:** against a chosen scenario's rubric or a general rubric for the call type, then an improvement plan
+    and objection analysis.
+  - **Practice:** *Turn into a practice roleplay* creates a scenario that is private to that learner (hidden from the
+    library) and replays the customer and their objections.
+  - **Access:** the learner's manager and admins can open the analysis.
+  - **Consent:** the uploader must confirm consent.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -256,6 +285,10 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `i18n`: `GET /languages`, `POST /translate`
 - `certificates`: `GET /?scope=mine|team`, `GET /{id}`, `GET /{id}/pdf`, `POST /{id}/revoke`, `GET /verify/{code}` (public)
 - `lms`: `GET /status`, `GET /xapi/statements`, `POST /xapi/sync`, `GET /completions.csv`, `GET /scorm/{scenario_id}.zip`
+- `reviews`: `GET /reviews?status=pending|reviewed|all`, `GET /sessions/{id}/review`, `PUT /sessions/{id}/review`, `POST /sessions/{id}/comments`, `DELETE /sessions/{id}/comments/{cid}`
+- `notifications`: `GET /`, `POST /{id}/read`, `POST /read-all`
+- `paths`: `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}` (unpublish), `POST /{id}/enroll`, `POST /{id}/assign`, `GET /{id}/progress`
+- `calls`: `POST /` (multipart: recording, transcript file or text), `POST /speakers`, `GET /?scope=mine|team`, `GET /{id}`, `DELETE /{id}`, `POST /{id}/practice`
 - `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
 - SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 
@@ -269,7 +302,8 @@ cd backend && pytest -q
 Covers live streaming turn-taking and barge-in (fake Sarvam sockets), the full learner/manager flow in demo mode (consent gate, access control, turns, hints,
 evaluation, assignments, analytics, scenario generation, deletion), the scoring engine (delivery targets, composite weights,
 penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, OIDC and SAML sign-in (including signature-wrapping, replay and audience attacks),
-SCIM provisioning with Okta- and Entra-style payloads, and the Sarvam request/response contract.
+SCIM provisioning with Okta- and Entra-style payloads, manager review and score adjustment (certificate and path effects),
+learning-path unlocking and certificates, transcript parsing, personal-data masking, audio chunking and real-call analysis, and the Sarvam request/response contract.
 
 ## Roadmap ideas
 - cmi5 / SCORM 2004 packages, SAML encrypted assertions and single logout
