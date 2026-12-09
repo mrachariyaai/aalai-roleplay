@@ -207,3 +207,17 @@ blockquote { margin: .3rem 0; padding: .3rem .7rem; border-left: 3px solid var(-
 .lang-switch select { padding: .35rem .5rem; font-size: .85rem; }
 .translating { font-size: .75rem; color: var(--muted); }
 .rubric-row .comp-select { width: 180px; flex: none; }
+
+/* ---- certificates & LMS ---- */
+.cert-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem; }
+.cert-card { position: relative; display: flex; flex-direction: column; gap: .4rem; border-top: 4px solid #d4a72c; }
+.cert-card h3 { margin: .2rem 2rem .2rem 0; }
+.cert-card.revoked { opacity: .65; border-top-color: var(--bad); }
+.cert-ribbon { position: absolute; top: .8rem; right: 1rem; font-size: 1.6rem; }
+.cert-banner { justify-content: flex-start !important; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; background: #fff8e1; border: 1px solid #f3d27a; }
+.tabs.small button { padding: .35rem .8rem; font-size: .85rem; }
+.warn-text { color: #b45309; }
+.verify-page { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; padding: 2rem; background: var(--bg); }
+.verify-card { background: #fff; border-radius: var(--radius); padding: 2rem 2.5rem; max-width: 560px; width: 100%; text-align: center; box-shadow: 0 10px 30px rgba(20,20,60,.08); border-top: 6px solid var(--good); }
+.verify-card.bad { border-top-color: var(--bad); }
+.verify-card h1 { font-size: 1.4rem; } .verify-card.good h1 { color: var(--good); } .verify-card.bad h1 { color: var(--bad); }

@@ -145,3 +145,21 @@ class Translation(SQLModel, table=True):
     source: str
     text: str
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class Certificate(SQLModel, table=True):
+    """Proof that a learner passed a scenario. One per learner and scenario; upgraded when they score higher."""
+
+    id: str = Field(default_factory=lambda: new_id("cert"), primary_key=True)
+    code: str = Field(index=True, unique=True)  # public verification code, e.g. AALAI-7KQ2-M9XD
+    user_id: str = Field(index=True, foreign_key="user.id")
+    scenario_id: str = Field(index=True, foreign_key="scenario.id")
+    session_id: Optional[str] = Field(default=None, foreign_key="roleplaysession.id")  # cleared if the learner deletes it
+    score: float
+    level: str
+    pass_mark: int = 70
+    competencies_json: str = "{}"
+    issued_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+    revoked: bool = False
+    revoked_reason: str = ""

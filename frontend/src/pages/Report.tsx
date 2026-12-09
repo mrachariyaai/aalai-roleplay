@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, Comparison, PlanItem, SessionData } from "../api";
 import { useApp } from "../context";
 import { useT } from "../i18n";
+import { reportToLms } from "../lms";
 import { Badge, Bar, Card, Delta, LevelBadge, Loading, ScoreRing, Stat, MOOD_EMOJI, unq } from "../components/ui";
 
 const OUTCOME: Record<string, [string, string]> = {
@@ -17,6 +18,13 @@ export default function Report() {
   const nav = useNavigate();
   const [s, setS] = useState<SessionData | null>(null);
   useEffect(() => { api.get<SessionData>(`/sessions/${id}`).then(setS); }, [id]);
+  const [sentToLms, setSentToLms] = useState(false);
+  useEffect(() => {  // launched from a SCORM package: hand the result back to the LMS
+    if (!s?.evaluation || s.learner?.id !== user?.id || s.status !== "COMPLETED") return;
+    const sc = s.evaluation.scoring;
+    setSentToLms(reportToLms({ scenario_id: s.scenario_id, session_id: s.id, score: s.overall_score ?? 0,
+      passed: sc ? sc.passed : (s.overall_score ?? 0) >= 70, level: sc?.level, certificate: s.certificate?.code ?? null }));
+  }, [s, user?.id]);
   if (!s) return <Loading />;
   const e = s.evaluation, m = s.metrics, sc = s.scenario!;
   const mine = s.learner?.id === user?.id;
@@ -49,6 +57,13 @@ export default function Report() {
         {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}${plan[0] ? `?focus=${plan[0].competency}` : ""}`}>↻ {t("Practise again")}</Link><button className="ghost" onClick={del}>{t("Delete")}</button></div>}
       </header>
 
+      {sentToLms && <div className="banner">📤 {t("Your result has been sent to your learning platform.")}</div>}
+      {s.certificate && s.certificate.status === "valid" && mine && (
+        <div className="banner cert-banner">🎓 <b>{t("Certificate earned!")}</b> {t("You passed this scenario.")}
+          <button className="primary small" onClick={() => api.download(`/certificates/${s.certificate!.id}/pdf`, `certificate-${s.certificate!.code}.pdf`)}>⬇ {t("Download PDF")}</button>
+          <Link className="button ghost small" to="/certificates">{t("All certificates")}</Link>
+        </div>
+      )}
       <div className="report-top">
         <Card className="center">
           <ScoreRing score={scoring?.overall ?? e.overall_score} size={160} label={t("Overall")} />

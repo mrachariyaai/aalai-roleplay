@@ -25,6 +25,8 @@ track team skill gaps.
 | Conversation metrics | Talk ratio, questions asked, filler words (11 languages + English fillers inside Indic speech), words/minute, longest monologue, interruptions, duration. |
 | My progress | Level, competency profile with trend, a personal development plan, score trend, per-category scores, history. |
 | Manager tools | Scenario Builder (full persona + rubric editor, Sarvam voice preview), **AI scenario generator** from a one-line brief, assignments with due date and pass score, team analytics (leaderboard, competency gaps, **skill heatmap** learner × competency, hardest scenarios, recent sessions → review any report). |
+| **Certificates** | Issued automatically when a learner passes a scenario (upgraded if they later score higher): PDF with QR code, public verification page `/verify/<code>`, manager revocation. |
+| **LMS export** | xAPI statements sent live to any LRS (completed, passed/failed, earned), JSON export, CSV completions for bulk upload, and a SCORM 1.2 package per scenario that runs inside any SCORM LMS and reports score + pass/fail back. |
 | Trust & governance | Roles (learner / manager / admin), explicit consent before each session, audio never stored, learner can delete a session, managers see only their team, full audit log (admin). |
 
 Without API keys the app runs in **demo mode**: a scripted persona + heuristic scoring, and browser
@@ -134,6 +136,26 @@ plan, attach a technique and drill to each, and recommend the next scenarios tha
 - **Speech:** tick "I mix languages" on the briefing to use Sarvam's code-mix transcription (Hinglish, Tanglish…).
   Code-mixing is never penalised in scoring.
 
+## Certificates & LMS
+
+**Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
+A higher later score upgrades it in place; the code stays the same. Each has an unguessable code
+(`AALAI-XXXX-XXXX-XXXX-XXXX`) and a public verification page that shows only name, scenario, score, level and date.
+Managers can revoke (the verify page then says so). Deleting the session keeps the certificate.
+
+**xAPI.** Set `LRS_ENDPOINT` (+ `LRS_USERNAME`/`LRS_PASSWORD`) and every scored session is sent to the LRS in the
+background: `completed`, `passed` or `failed` (scaled score, duration, level, competencies), and `earned` when a
+certificate was issued. Statement ids are derived from the session, so re-sending (LMS page → "Re-send") never
+creates duplicates. Learners are identified by email (`mbox`).
+
+**CSV.** One row per completed session (learner, email, team, scenario, score, level, pass/fail, breakdown,
+certificate code) for LMS/HRIS bulk upload.
+
+**SCORM 1.2.** LMS Integration → download a package per scenario and upload it to the LMS as a course. The package
+embeds the app; the learner signs in, plays, and the result is sent back to the LMS (`cmi.core.score.raw`,
+`lesson_status` passed/failed against the mastery score). Set `PUBLIC_BASE_URL` so packages point at the
+right address, and serve the app over HTTPS when the LMS is HTTPS.
+
 ## API (all under `/api/v1`, responses wrapped as `{status, data, audit_ref?, session_id?}`)
 
 - `auth`: `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
@@ -142,6 +164,8 @@ plan, attach a technique and drill to each, and recommend the next scenarios tha
 - `assignments`: `POST /`, `GET /`, `DELETE /{id}`
 - `analytics`: `GET /me`, `GET /team`, `GET /framework`, `GET /audit` (admin)
 - `i18n`: `GET /languages`, `POST /translate`
+- `certificates`: `GET /?scope=mine|team`, `GET /{id}`, `GET /{id}/pdf`, `POST /{id}/revoke`, `GET /verify/{code}` (public)
+- `lms`: `GET /status`, `GET /xapi/statements`, `POST /xapi/sync`, `GET /completions.csv`, `GET /scorm/{scenario_id}.zip`
 
 Interactive docs at `http://localhost:8000/docs`.
 
@@ -155,5 +179,5 @@ evaluation, assignments, analytics, scenario generation, deletion), the scoring 
 penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, and the Sarvam request/response contract.
 
 ## Roadmap ideas
-- SSO / LMS (SCORM/xAPI) export, certificates
+- SSO, cmi5 / SCORM 2004 packages
 - Alembic migrations for PostgreSQL

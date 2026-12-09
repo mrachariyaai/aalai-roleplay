@@ -53,7 +53,8 @@ export interface Metrics {
 export interface SessionData {
   id: string; scenario_id: string; status: string; language: string; persona_mood: string; hints_used: number;
   started_at: string; ended_at: string | null; overall_score: number | null; evaluation: Evaluation | null;
-  metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean; learner?: { id: string; name: string; team: string };
+  metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean;
+  certificate?: { id: string; code: string; status: string } | null; learner?: { id: string; name: string; team: string };
   scenario?: { id: string; title: string; category: string; difficulty: string; persona_name: string; persona_role: string;
     learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string };
 }
@@ -64,6 +65,13 @@ export interface TurnResult {
 export interface Meta {
   categories: Record<string, string>; languages: Record<string, string>; speakers: Record<string, string>;
   difficulties: string[]; providers: { llm: string; voice: string; model: string; live_voice?: boolean };
+}
+
+export interface Certificate {
+  code: string; learner_name: string; scenario_title: string; category: string; score: number; level: string; pass_mark: number;
+  issued_at: string; updated_at: string; status: "valid" | "revoked"; issuer: string; verify_url: string;
+  id?: string; user_id?: string; scenario_id?: string; session_id?: string | null; team?: string; revoked_reason?: string;
+  competencies?: Record<string, { label: string; score: number }>; action?: "issued" | "upgraded";
 }
 
 export class ApiError extends Error {
@@ -99,4 +107,16 @@ export const api = {
   put: <T>(p: string, b?: unknown) => request<T>("PUT", p, b),
   patch: <T>(p: string, b?: unknown) => request<T>("PATCH", p, b),
   del: <T>(p: string) => request<T>("DELETE", p),
+  /** Authenticated file download (PDF, CSV, ZIP) saved via a temporary link. */
+  download: async (p: string, filename: string) => {
+    const res = await fetch(`/api/v1${p}`, { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, j.code || "ERROR", j.message || "Download failed");
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 };

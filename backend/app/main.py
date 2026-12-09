@@ -13,7 +13,7 @@ from sqlmodel import Session
 
 from .config import settings
 from .db import engine, init_db
-from .routers import analytics, assignments, auth, i18n, live, scenarios, sessions
+from .routers import analytics, assignments, auth, certificates, i18n, live, lms, scenarios, sessions
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -47,7 +47,8 @@ async def http_error(_: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"status": "error", "code": code, "message": message})
 
 
-for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router):
+for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router,
+          certificates.router, lms.router):
     app.include_router(r)
 
 

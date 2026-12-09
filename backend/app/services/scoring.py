@@ -248,8 +248,11 @@ def improvement_plan(evaluation: dict[str, Any], delivery: dict[str, Any], scena
     plan = []
     for key, g in sorted(gaps.items(), key=lambda kv: kv[1]["priority"], reverse=True):
         crits = g["criteria"]
-        avg = round(sum(float(c.get("score", 0)) for c in crits) / len(crits), 1) if crits else None
-        if avg is not None and avg >= 8 and not g.get("delivery"):
+        # 0–100 like every other score shown to learners (criteria are 0–10)
+        avg = round(sum(float(c.get("score", 0)) for c in crits) / len(crits) * 10, 1) if crits else None
+        if avg is None and key == "delivery":
+            avg = delivery.get("score")
+        if avg is not None and avg >= 80 and not g.get("delivery"):
             continue  # not a gap
         comp = COMPETENCIES[key]
         worst = min(crits, key=lambda c: float(c.get("score", 0))) if crits else None

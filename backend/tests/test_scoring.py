@@ -82,3 +82,10 @@ def test_compare_with_previous_attempt():
     c = scoring.compare(cur, prev, 55)
     assert c["overall_delta"] == 17 and c["criteria_delta"] == [{"name": "Discovery", "delta": 3.0}]
     assert c["breakdown_delta"] == {"content": 20, "delivery": 5, "outcome": 40}
+
+
+def test_plan_scores_are_on_100_scale():
+    ev = {"criteria": [{"name": "Discovery", "score": 6, "weight": 1}]}
+    plan = scoring.improvement_plan(ev, {"score": 40, "components": [{"name": "Filler words", "value": "9", "target": "≤ 2", "score": 2, "tip": "Pause."}]}, "x", [], set())
+    by = {p["competency"]: p for p in plan}
+    assert by["discovery"]["score"] == 60.0 and by["delivery"]["score"] == 40

@@ -1,20 +1,23 @@
 """Live roleplay sessions: start, voice/text turns, coach hints, finish & evaluation, reports."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import audit
 from ..db import get_db
-from ..models import Assignment, Role, RoleplaySession, Scenario, Turn, User, utcnow
+from ..config import settings
+from ..models import Assignment, Certificate, Role, RoleplaySession, Scenario, Turn, User, utcnow
 from ..responses import ok
 from ..security import current_user
-from ..services import llm, sarvam, scoring
+from ..services import llm, sarvam, scoring, xapi
+from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 
 log = logging.getLogger("aalai.sessions")
@@ -274,7 +277,7 @@ async def hint(session_id: str, user: User = Depends(current_user), db: Session 
 
 
 @router.post("/{session_id}/end")
-async def end_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+async def end_session(session_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Finish the roleplay: compute metrics, run the AI evaluator against the rubric, update assignments."""
     rs = _load_owned(db, session_id, user)
     _require_active(rs)
@@ -303,10 +306,36 @@ async def end_session(session_id: str, user: User = Depends(current_user), db: S
         if a and a.status != "PASSED":
             a.status = "PASSED" if rs.overall_score >= a.min_score else "ATTEMPTED"
             db.add(a)
+    issued = issue_if_passed(db, rs, evaluation)
     db.commit()
     ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
                      detail=f"score={rs.overall_score}")
-    return ok(session_out(rs, s, turns), audit_ref=ref, session_id=rs.id)
+    base = str(request.base_url).rstrip("/")
+    out = session_out(rs, s, turns)
+    out["certificate"] = None
+    if issued:
+        cert, action = issued
+        audit.emit(db, f"CERTIFICATE_{action.upper()}", actor=user.id, target=cert.id, session_id=rs.id,
+                   detail=f"score={cert.score} level={cert.level}")
+        out["certificate"] = {**cert_out(cert, user, s, base), "action": action}
+    if settings.lrs_enabled:
+        _push_xapi(xapi.session_statements(rs, user, s, issued[0] if issued else None, settings.public_base_url or base), rs.id)
+    return ok(out, audit_ref=ref, session_id=rs.id)
+
+
+_background: set[asyncio.Task] = set()
+
+
+def _push_xapi(statements: list[dict[str, Any]], session_id: str) -> None:
+    """Send to the LRS without delaying the learner's report; the outcome is written to the audit log."""
+    async def run() -> None:
+        good, detail = await xapi.send(statements)
+        from ..db import engine  # local import: a fresh DB session outside the request
+        with Session(engine) as db:
+            audit.emit(db, "LMS_XAPI_SENT", session_id=session_id, outcome="SUCCESS" if good else "FAILED", detail=detail)
+    task = asyncio.create_task(run())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 @router.get("")
@@ -327,7 +356,10 @@ def get_session(session_id: str, user: User = Depends(current_user), db: Session
     owner = db.get(User, rs.user_id)
     if rs.user_id != user.id:
         audit.emit(db, "REPORT_VIEWED", actor=user.id, target=rs.user_id, session_id=rs.id)
-    return ok(session_out(rs, db.get(Scenario, rs.scenario_id), _history(db, rs.id), owner), session_id=rs.id)
+    out = session_out(rs, db.get(Scenario, rs.scenario_id), _history(db, rs.id), owner)
+    cert = db.exec(select(Certificate).where(Certificate.session_id == rs.id)).first()
+    out["certificate"] = {"id": cert.id, "code": cert.code, "status": "revoked" if cert.revoked else "valid"} if cert else None
+    return ok(out, session_id=rs.id)
 
 
 @router.delete("/{session_id}")
@@ -336,6 +368,10 @@ def delete_session(session_id: str, user: User = Depends(current_user), db: Sess
     rs = _load_owned(db, session_id, user)
     for t in _history(db, rs.id):
         db.delete(t)
+    for c in db.exec(select(Certificate).where(Certificate.session_id == rs.id)).all():
+        c.session_id = None  # the achievement stays; the transcript behind it is erased
+        db.add(c)
+    db.flush()
     db.delete(rs)
     db.commit()
     ref = audit.emit(db, "SESSION_DELETED", actor=user.id, target=rs.scenario_id, session_id=session_id)

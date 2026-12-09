@@ -47,6 +47,19 @@ class Settings:
     seed_demo: bool = os.getenv("SEED_DEMO", "true").lower() in {"1", "true", "yes"}
     token_ttl_minutes: int = int(os.getenv("TOKEN_TTL_MINUTES", "720"))
 
+    # Certificates & LMS
+    public_base_url: str = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")  # e.g. https://roleplay.example.com
+    org_name: str = os.getenv("ORG_NAME", "AALAI")
+    cert_font_path: str = os.getenv("CERT_FONT_PATH", "")  # optional TTF for non-Latin learner names
+    lrs_endpoint: str = os.getenv("LRS_ENDPOINT", "").rstrip("/")  # xAPI LRS, e.g. https://lrs.example.com/xapi
+    lrs_username: str = os.getenv("LRS_USERNAME", "")
+    lrs_password: str = os.getenv("LRS_PASSWORD", "")
+
+    @property
+    def lrs_enabled(self) -> bool:
+        """True when an xAPI Learning Record Store is configured."""
+        return bool(self.lrs_endpoint)
+
     @property
     def llm_enabled(self) -> bool:
         """True when a real OpenAI key is configured (otherwise a deterministic mock is used)."""
