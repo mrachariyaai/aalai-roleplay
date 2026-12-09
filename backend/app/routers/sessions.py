@@ -1,0 +1,289 @@
+"""Live roleplay sessions: start, voice/text turns, coach hints, finish & evaluation, reports."""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from sqlmodel import Session, select
+
+from .. import audit
+from ..db import get_db
+from ..models import Assignment, Role, RoleplaySession, Scenario, Turn, User, utcnow
+from ..responses import ok
+from ..security import current_user
+from ..services import llm, sarvam
+from ..services.metrics import compute_metrics
+
+log = logging.getLogger("aalai.sessions")
+router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+
+
+class StartIn(BaseModel):
+    scenario_id: str
+    consent_transcript: bool = False
+    assignment_id: Optional[str] = None
+    language: Optional[str] = None  # override scenario language (e.g. practise the same scenario in Tamil)
+
+
+class TextTurnIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    audio_ms: Optional[int] = None
+    voice: bool = True  # synthesize the persona reply
+
+
+# ----------------------------------------------------------------------------- helpers
+def _load_owned(db: Session, session_id: str, user: User, allow_reviewers: bool = False) -> RoleplaySession:
+    """Fetch a session enforcing ownership (managers of the same team / admins may read)."""
+    rs = db.get(RoleplaySession, session_id)
+    if not rs:
+        raise HTTPException(404, "Session not found")
+    if rs.user_id == user.id:
+        return rs
+    if allow_reviewers:
+        owner = db.get(User, rs.user_id)
+        if user.role == Role.ADMIN or (user.role == Role.MANAGER and owner and owner.team == user.team):
+            return rs
+    raise HTTPException(403, "Not permitted to access this session")
+
+
+def _require_active(rs: RoleplaySession) -> None:
+    if rs.status != "ACTIVE":
+        raise HTTPException(409, f"Session is {rs.status}")
+
+
+def _history(db: Session, session_id: str) -> list[Turn]:
+    return list(db.exec(select(Turn).where(Turn.session_id == session_id).order_by(Turn.id)).all())
+
+
+def _scenario_for(db: Session, rs: RoleplaySession) -> Scenario:
+    s = db.get(Scenario, rs.scenario_id)
+    if not s:
+        raise HTTPException(404, "Scenario missing")
+    if rs.language != s.language:  # language override: run the persona in the session language
+        s = s.model_copy(update={"language": rs.language})
+    return s
+
+
+async def _speak(text: str, s: Scenario, enabled: bool = True) -> dict[str, Any]:
+    """TTS via Sarvam; falls back to the browser's speech synthesis on failure."""
+    if not enabled:
+        return {"audios": [], "tts": "none"}
+    try:
+        return {"audios": await sarvam.text_to_speech(text, s.language, s.voice_speaker, s.voice_pace), "tts": "sarvam"}
+    except sarvam.VoiceUnavailable as e:
+        log.info("TTS fallback to browser: %s", e)
+        return {"audios": [], "tts": "browser"}
+
+
+def _turn_out(t: Turn) -> dict[str, Any]:
+    return {"id": t.id, "speaker": t.speaker, "text": t.text, "mood": t.mood,
+            "audio_ms": t.audio_ms, "created_at": t.created_at.isoformat()}
+
+
+def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Optional[list[Turn]] = None,
+                user: Optional[User] = None) -> dict[str, Any]:
+    """Serialize a session (optionally with transcript + report)."""
+    d: dict[str, Any] = {
+        "id": rs.id, "scenario_id": rs.scenario_id, "user_id": rs.user_id, "status": rs.status,
+        "language": rs.language, "persona_mood": rs.persona_mood, "hints_used": rs.hints_used,
+        "started_at": rs.started_at.isoformat(), "ended_at": rs.ended_at.isoformat() if rs.ended_at else None,
+        "overall_score": rs.overall_score, "assignment_id": rs.assignment_id,
+        "evaluation": json.loads(rs.evaluation_json) if rs.evaluation_json else None,
+        "metrics": json.loads(rs.metrics_json) if rs.metrics_json else None,
+    }
+    if s:
+        d["scenario"] = {"id": s.id, "title": s.title, "category": s.category, "difficulty": s.difficulty,
+                         "persona_name": s.persona_name, "persona_role": s.persona_role,
+                         "learner_role": s.learner_role, "learner_objective": s.learner_objective,
+                         "max_turns": s.max_turns, "duration_minutes": s.duration_minutes,
+                         "voice_speaker": s.voice_speaker, "language": rs.language}
+    if turns is not None:
+        d["turns"] = [_turn_out(t) for t in turns]
+    if user:
+        d["learner"] = {"id": user.id, "name": user.name, "team": user.team}
+    return d
+
+
+async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_text: str,
+                        audio_ms: Optional[int], voice: bool) -> dict[str, Any]:
+    """Store the learner's utterance, get the persona's in-character reply, synthesize it."""
+    db.add(Turn(session_id=rs.id, speaker="learner", text=learner_text, audio_ms=audio_ms))
+    db.commit()
+    turns = _history(db, rs.id)
+    result = await llm.persona_reply(s, [(t.speaker, t.text) for t in turns])
+    persona_turn = Turn(session_id=rs.id, speaker="persona", text=result["reply"], mood=result["mood"])
+    rs.persona_mood = result["mood"]
+    db.add(persona_turn)
+    db.add(rs)
+    db.commit()
+    learner_turns = sum(1 for t in turns if t.speaker == "learner")
+    limit_reached = learner_turns >= s.max_turns
+    speech = await _speak(result["reply"], s, voice)
+    return {
+        "learner_text": learner_text,
+        "reply": result["reply"],
+        "mood": result["mood"],
+        "conversation_over": result["end_conversation"] or limit_reached,
+        "limit_reached": limit_reached,
+        "turns_used": learner_turns,
+        **speech,
+    }
+
+
+# ----------------------------------------------------------------------------- endpoints
+@router.post("")
+async def start_session(body: StartIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Start a roleplay. Requires explicit consent to process voice and store the transcript for feedback."""
+    if not body.consent_transcript:
+        audit.emit(db, "SESSION_START", actor=user.id, target=body.scenario_id, outcome="CONSENT_DENIED")
+        raise HTTPException(400, {"code": "CONSENT_REQUIRED",
+                                  "message": "Consent is required to process your voice and store the transcript for scoring."})
+    s = db.get(Scenario, body.scenario_id)
+    if not s or (not s.is_published and user.role == Role.LEARNER):
+        raise HTTPException(404, "Scenario not found")
+    if body.assignment_id:
+        a = db.get(Assignment, body.assignment_id)
+        if not a or a.learner_id != user.id:
+            raise HTTPException(404, "Assignment not found")
+        if a.status == "PENDING":
+            a.status = "IN_PROGRESS"
+            db.add(a)
+    language = body.language or s.language
+    rs = RoleplaySession(user_id=user.id, scenario_id=s.id, assignment_id=body.assignment_id,
+                         consent_transcript=True, language=language)
+    db.add(rs)
+    db.commit()
+    s = _scenario_for(db, rs)
+
+    # Persona opens the conversation (scripted line, or generated if none / language overridden).
+    if s.opening_line and language == db.get(Scenario, s.id).language:
+        opening, mood = s.opening_line, "neutral"
+    else:
+        r = await llm.persona_reply(s, [("learner", "(The call/meeting has just started. Greet and open in character.)")])
+        opening, mood = r["reply"], r["mood"]
+    db.add(Turn(session_id=rs.id, speaker="persona", text=opening, mood=mood))
+    rs.persona_mood = mood
+    db.add(rs)
+    db.commit()
+    ref = audit.emit(db, "SESSION_STARTED", actor=user.id, target=s.id, session_id=rs.id, detail="consent=transcript+voice")
+    speech = await _speak(opening, s)
+    return ok({"session": session_out(rs, s, _history(db, rs.id)), "opening": opening, "mood": mood, **speech},
+              audit_ref=ref, session_id=rs.id)
+
+
+@router.post("/{session_id}/turn")
+async def text_turn(session_id: str, body: TextTurnIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Learner sends a typed (or client-transcribed) message; persona replies (with voice)."""
+    rs = _load_owned(db, session_id, user)
+    _require_active(rs)
+    s = _scenario_for(db, rs)
+    data = await _persona_turn(db, rs, s, body.text.strip(), body.audio_ms, body.voice)
+    return ok(data, session_id=rs.id)
+
+
+@router.post("/{session_id}/turn/audio")
+async def audio_turn(session_id: str, audio: UploadFile = File(...), audio_ms: Optional[int] = Form(None),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Learner speaks: Sarvam STT -> OpenAI persona -> Sarvam TTS. Audio is processed in memory, never stored."""
+    rs = _load_owned(db, session_id, user)
+    _require_active(rs)
+    s = _scenario_for(db, rs)
+    blob = await audio.read()
+    if not blob:
+        raise HTTPException(400, "Empty audio")
+    if len(blob) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio clip too large; keep each turn under ~30 seconds")
+    try:
+        stt = await sarvam.speech_to_text(blob, audio.filename or "turn.webm", audio.content_type or "audio/webm", rs.language)
+    except sarvam.VoiceUnavailable as e:
+        raise HTTPException(503, {"code": "STT_UNAVAILABLE", "message": str(e)})
+    text = stt["transcript"]
+    if not text:
+        return ok({"learner_text": "", "reply": None, "no_speech": True}, session_id=rs.id)
+    data = await _persona_turn(db, rs, s, text, audio_ms, True)
+    data["detected_language"] = stt.get("language_code")
+    return ok(data, session_id=rs.id)
+
+
+@router.post("/{session_id}/hint")
+async def hint(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Live whisper-coach suggestion. Usage is tracked and shown in the report."""
+    rs = _load_owned(db, session_id, user)
+    _require_active(rs)
+    s = _scenario_for(db, rs)
+    data = await llm.coach_hint(s, [(t.speaker, t.text) for t in _history(db, rs.id)])
+    rs.hints_used += 1
+    db.add(rs)
+    db.commit()
+    return ok(data, session_id=rs.id)
+
+
+@router.post("/{session_id}/end")
+async def end_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Finish the roleplay: compute metrics, run the AI evaluator against the rubric, update assignments."""
+    rs = _load_owned(db, session_id, user)
+    _require_active(rs)
+    s = _scenario_for(db, rs)
+    turns = _history(db, rs.id)
+    if not any(t.speaker == "learner" for t in turns):
+        rs.status, rs.ended_at = "ABANDONED", utcnow()
+        db.add(rs)
+        db.commit()
+        ref = audit.emit(db, "SESSION_ABANDONED", actor=user.id, target=s.id, session_id=rs.id)
+        return ok(session_out(rs, s, turns), audit_ref=ref, session_id=rs.id)
+    metrics = compute_metrics(turns)
+    metrics["duration_seconds"] = int((utcnow() - rs.started_at.replace(tzinfo=utcnow().tzinfo)).total_seconds())
+    metrics["hints_used"] = rs.hints_used
+    evaluation = await llm.evaluate(s, [(t.speaker, t.text) for t in turns], metrics)
+    rs.status, rs.ended_at = "COMPLETED", utcnow()
+    rs.overall_score = evaluation["overall_score"]
+    rs.evaluation_json = json.dumps(evaluation, ensure_ascii=False)
+    rs.metrics_json = json.dumps(metrics, ensure_ascii=False)
+    db.add(rs)
+    if rs.assignment_id:
+        a = db.get(Assignment, rs.assignment_id)
+        if a and a.status != "PASSED":
+            a.status = "PASSED" if rs.overall_score >= a.min_score else "ATTEMPTED"
+            db.add(a)
+    db.commit()
+    ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
+                     detail=f"score={rs.overall_score}")
+    return ok(session_out(rs, s, turns), audit_ref=ref, session_id=rs.id)
+
+
+@router.get("")
+def my_sessions(status: Optional[str] = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """The caller's session history (newest first)."""
+    q = select(RoleplaySession).where(RoleplaySession.user_id == user.id)
+    if status:
+        q = q.where(RoleplaySession.status == status)
+    rows = db.exec(q.order_by(RoleplaySession.started_at.desc())).all()
+    scen = {s.id: s for s in db.exec(select(Scenario)).all()}
+    return ok([session_out(r, scen.get(r.scenario_id)) for r in rows])
+
+
+@router.get("/{session_id}")
+def get_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Full session report with transcript (owner, their team manager, or admin)."""
+    rs = _load_owned(db, session_id, user, allow_reviewers=True)
+    owner = db.get(User, rs.user_id)
+    if rs.user_id != user.id:
+        audit.emit(db, "REPORT_VIEWED", actor=user.id, target=rs.user_id, session_id=rs.id)
+    return ok(session_out(rs, db.get(Scenario, rs.scenario_id), _history(db, rs.id), owner), session_id=rs.id)
+
+
+@router.delete("/{session_id}")
+def delete_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Learner exercises their right to erase a session transcript and report."""
+    rs = _load_owned(db, session_id, user)
+    for t in _history(db, rs.id):
+        db.delete(t)
+    db.delete(rs)
+    db.commit()
+    ref = audit.emit(db, "SESSION_DELETED", actor=user.id, target=rs.scenario_id, session_id=session_id)
+    return ok({"deleted": session_id}, audit_ref=ref)

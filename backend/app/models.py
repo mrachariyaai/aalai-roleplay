@@ -1,0 +1,135 @@
+"""Database models (SQLModel). SQLite by default, PostgreSQL-ready via DATABASE_URL."""
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    """Timezone-aware UTC now."""
+    return datetime.now(timezone.utc)
+
+
+def new_id(prefix: str) -> str:
+    """Prefixed random id, e.g. sess_8f3k2..."""
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+class Role:
+    """Platform roles enforced by the role engine."""
+
+    LEARNER = "learner"
+    MANAGER = "manager"
+    ADMIN = "admin"
+    ALL = (LEARNER, MANAGER, ADMIN)
+
+
+class User(SQLModel, table=True):
+    """A platform user (learner, manager or admin)."""
+
+    id: str = Field(default_factory=lambda: new_id("usr"), primary_key=True)
+    email: str = Field(index=True, unique=True)
+    name: str
+    password_hash: str
+    role: str = Field(default=Role.LEARNER, index=True)
+    team: str = Field(default="General", index=True)
+    preferred_language: str = "en-IN"
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Scenario(SQLModel, table=True):
+    """A roleplay simulation: the AI persona, the learner's goal and the scoring rubric."""
+
+    id: str = Field(default_factory=lambda: new_id("scn"), primary_key=True)
+    title: str
+    category: str = Field(index=True)  # sales, customer_service, interview, leadership, healthcare, collections...
+    difficulty: str = "medium"  # easy | medium | hard
+    language: str = "en-IN"
+    description: str = ""
+    learner_role: str = ""  # who the learner plays
+    learner_objective: str = ""  # what success looks like
+    persona_name: str
+    persona_role: str
+    persona_personality: str = ""
+    persona_background: str = ""
+    persona_hidden_goals: str = ""  # objections / secrets the persona reveals only if probed well
+    opening_line: str = ""
+    voice_speaker: str = "anushka"
+    voice_pace: float = 1.0
+    rubric_json: str = "[]"  # [{"name","description","weight"}]
+    max_turns: int = 20
+    duration_minutes: int = 10
+    tags: str = ""
+    is_published: bool = True
+    created_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def rubric(self) -> list[dict[str, Any]]:
+        """Parsed rubric criteria."""
+        try:
+            return json.loads(self.rubric_json or "[]")
+        except json.JSONDecodeError:
+            return []
+
+
+class RoleplaySession(SQLModel, table=True):
+    """A lifecycle-bound practice session between a learner and an AI persona."""
+
+    id: str = Field(default_factory=lambda: new_id("sess"), primary_key=True)
+    user_id: str = Field(index=True, foreign_key="user.id")
+    scenario_id: str = Field(index=True, foreign_key="scenario.id")
+    assignment_id: Optional[str] = Field(default=None, foreign_key="assignment.id")
+    status: str = Field(default="ACTIVE", index=True)  # ACTIVE | COMPLETED | ABANDONED
+    language: str = "en-IN"
+    consent_transcript: bool = False
+    persona_mood: str = "neutral"
+    hints_used: int = 0
+    started_at: datetime = Field(default_factory=utcnow)
+    ended_at: Optional[datetime] = None
+    overall_score: Optional[float] = None
+    evaluation_json: Optional[str] = None
+    metrics_json: Optional[str] = None
+
+
+class Turn(SQLModel, table=True):
+    """A single utterance in a session."""
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    session_id: str = Field(index=True, foreign_key="roleplaysession.id")
+    speaker: str  # learner | persona
+    text: str
+    mood: Optional[str] = None
+    audio_ms: Optional[int] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Assignment(SQLModel, table=True):
+    """A manager assigning a scenario to a learner with a target score."""
+
+    id: str = Field(default_factory=lambda: new_id("asg"), primary_key=True)
+    scenario_id: str = Field(foreign_key="scenario.id")
+    learner_id: str = Field(index=True, foreign_key="user.id")
+    assigned_by: str = Field(foreign_key="user.id")
+    due_date: Optional[datetime] = None
+    min_score: int = 70
+    status: str = "PENDING"  # PENDING | IN_PROGRESS | PASSED | ATTEMPTED
+    note: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditEvent(SQLModel, table=True):
+    """Immutable audit trail entry for every significant state change."""
+
+    id: str = Field(default_factory=lambda: new_id("aud"), primary_key=True)
+    event_type: str = Field(index=True)
+    actor: Optional[str] = None
+    target: Optional[str] = None
+    session_id: Optional[str] = None
+    outcome: str = "SUCCESS"
+    detail: str = ""
+    created_at: datetime = Field(default_factory=utcnow)

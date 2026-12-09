@@ -1,0 +1,158 @@
+"""Demo users and a starter library of roleplay scenarios across industries and Indian languages."""
+from __future__ import annotations
+
+import json
+
+from sqlmodel import Session, select
+
+from .models import Role, Scenario, User
+from .security import hash_password
+
+R = lambda name, desc, w=1: {"name": name, "description": desc, "weight": w}  # noqa: E731
+
+SCENARIOS: list[dict] = [
+    dict(
+        title="Cold Call: SaaS CRM to a Busy Founder", category="sales", difficulty="medium", language="en-IN",
+        description="You are cold-calling the founder of a 40-person D2C brand to book a product demo of your CRM.",
+        learner_role="SDR at a CRM company", learner_objective="Earn 2 more minutes, uncover a pain, and book a 30-minute demo.",
+        persona_name="Priya Raman", persona_role="Founder & CEO, D2C skincare brand",
+        persona_personality="Sharp, impatient, hates scripted pitches, respects brevity and insight.",
+        persona_background="Uses spreadsheets + WhatsApp for leads. Lost a key wholesale deal last month due to a missed follow-up.",
+        persona_hidden_goals="Secretly worried about lost follow-ups; budget is approved only if ROI is clear within 1 quarter.",
+        opening_line="Hello, Priya here. Who's this? I have about thirty seconds.",
+        voice_speaker="anushka", tags="cold call, prospecting, demo booking",
+        rubric=[R("Opening & Hook", "Earned attention in the first 20 seconds with relevance"), R("Discovery", "Asked open questions to uncover pain", 2),
+                R("Objection Handling", "Acknowledged, clarified and responded to objections", 2), R("Value Articulation", "Tied the product to her specific pain"),
+                R("Close / Next Step", "Secured a concrete meeting time", 2)],
+    ),
+    dict(
+        title="Angry Customer: Delayed Refund", category="customer_service", difficulty="hard", language="en-IN",
+        description="A customer calls the support line for the third time about a refund that is 14 days overdue.",
+        learner_role="Customer support executive, e-commerce", learner_objective="De-escalate, take ownership, and give a clear resolution timeline.",
+        persona_name="Vikram Singh", persona_role="Frustrated customer",
+        persona_personality="Angry, interrupts, threatens to post on social media; calms down only with genuine empathy and ownership.",
+        persona_background="Ordered a ₹24,999 phone, returned it; refund still pending. Two previous agents promised callbacks that never came.",
+        persona_hidden_goals="Needs the money for his daughter's school fees this week; would accept a confirmed date plus a goodwill gesture.",
+        opening_line="This is the third time I'm calling! Where is my refund? Nobody in your company takes responsibility!",
+        voice_speaker="abhilash", tags="de-escalation, empathy, complaint",
+        rubric=[R("Empathy & Acknowledgement", "Validated feelings before solving", 2), R("Ownership", "Took personal responsibility, no blame-shifting", 2),
+                R("Problem Solving", "Clear, realistic resolution and timeline", 2), R("Professional Tone", "Calm, respectful, no jargon"),
+                R("Closure", "Confirmed next steps and checked satisfaction")],
+    ),
+    dict(
+        title="बीमा पॉलिसी बेचना (Term Insurance Pitch in Hindi)", category="sales", difficulty="medium", language="hi-IN",
+        description="Pitch a term insurance plan to a middle-class father in a tier-2 city who distrusts insurance agents.",
+        learner_role="Insurance advisor", learner_objective="Build trust, understand family needs, and get agreement for a follow-up with documents.",
+        persona_name="रमेश शर्मा", persona_role="Government school teacher, father of two",
+        persona_personality="Polite but very cautious; has been mis-sold an endowment policy before. Speaks Hindi, some English words.",
+        persona_background="Lives in Indore, earns ₹65,000/month, home loan of ₹20 lakh.",
+        persona_hidden_goals="Main fear: claim rejection. Will open up if asked about family's future and the home loan.",
+        opening_line="नमस्ते जी। देखिए, पहले भी एक एजेंट ने पॉलिसी बेची थी, पैसा ही फंस गया। आप क्या नया बताने आए हैं?",
+        voice_speaker="karun", tags="insurance, hindi, trust building",
+        rubric=[R("Trust Building", "Addressed past bad experience honestly", 2), R("Needs Discovery", "Understood family, income, liabilities", 2),
+                R("Product Clarity", "Explained term insurance simply, no jargon"), R("Objection Handling", "Handled claim-rejection fear with facts", 2),
+                R("Next Step", "Agreed a follow-up meeting")],
+    ),
+    dict(
+        title="Behavioural Interview: Product Manager", category="interview", difficulty="medium", language="en-IN",
+        description="Practise a behavioural interview round for a Product Manager role at a fintech.",
+        learner_role="PM candidate", learner_objective="Answer with structured STAR stories, show impact with metrics, ask a smart question at the end.",
+        persona_name="Ananya Iyer", persona_role="Director of Product, fintech",
+        persona_personality="Warm but probing; asks follow-ups like 'what would you do differently?' and 'how did you measure that?'.",
+        persona_background="Hiring for a payments PM; values ownership, data-driven decisions and stakeholder management.",
+        persona_hidden_goals="Will dig into a conflict with engineering and a failed launch. Looking for self-awareness.",
+        opening_line="Hi, thanks for joining. To start, could you walk me through a product you launched that you're proud of?",
+        voice_speaker="vidya", tags="interview, STAR, product management",
+        rubric=[R("Structure (STAR)", "Situation-Task-Action-Result clarity", 2), R("Impact & Metrics", "Quantified outcomes", 2),
+                R("Self-awareness", "Owned mistakes and learnings"), R("Communication", "Concise, confident, no rambling"),
+                R("Curiosity", "Asked insightful questions")],
+    ),
+    dict(
+        title="Difficult Conversation: Underperforming Team Member", category="leadership", difficulty="hard", language="en-IN",
+        description="As a team lead, give feedback to a previously strong engineer whose performance has dropped for 2 months.",
+        learner_role="Engineering manager", learner_objective="Give specific feedback, understand root cause, and co-create an improvement plan.",
+        persona_name="Arjun Nair", persona_role="Senior software engineer",
+        persona_personality="Defensive at first, deflects to 'unclear requirements'; becomes open if he feels safe.",
+        persona_background="5 years at the company, missed 3 sprint commitments, quiet in stand-ups.",
+        persona_hidden_goals="Caring for a sick parent and burnt out; considering resigning. Won't share unless manager shows genuine care.",
+        opening_line="Hey, you wanted to talk? Is this about the sprint? Because the requirements kept changing.",
+        voice_speaker="hitesh", tags="feedback, coaching, 1:1",
+        rubric=[R("Specific Feedback (SBI)", "Situation-Behaviour-Impact, not personal", 2), R("Psychological Safety", "Listened, empathised, non-judgemental", 2),
+                R("Root Cause Discovery", "Asked open questions to find the real issue", 2), R("Action Plan", "Agreed clear, supportive next steps"),
+                R("Tone", "Firm yet respectful")],
+    ),
+    dict(
+        title="Salary Negotiation: Job Offer", category="negotiation", difficulty="medium", language="en-IN",
+        description="You received an offer of ₹28 LPA; your target is ₹33 LPA. Negotiate with the HR business partner.",
+        learner_role="Candidate with an offer", learner_objective="Negotiate a higher package without damaging the relationship.",
+        persona_name="Neha Kapoor", persona_role="HR Business Partner",
+        persona_personality="Friendly, firm on bands, can flex on joining bonus, ESOPs or a 6-month review.",
+        persona_background="Band max is ₹31 LPA fixed. Has budget for ₹2L joining bonus.",
+        persona_hidden_goals="Really wants the candidate to join within 30 days; can flex more if candidate commits to an early joining date.",
+        opening_line="Hi! Congratulations again on the offer. I hear you wanted to discuss a few things?",
+        voice_speaker="manisha", tags="negotiation, compensation",
+        rubric=[R("Preparation & Anchoring", "Used market data and anchored well", 2), R("Value Framing", "Linked ask to value delivered"),
+                R("Creative Options", "Explored bonus, ESOPs, reviews, joining date", 2), R("Relationship", "Kept it collaborative"),
+                R("Outcome", "Secured an improved, clear package", 2)],
+    ),
+    dict(
+        title="Doctor–Patient: Explaining a Diabetes Diagnosis", category="healthcare", difficulty="medium", language="en-IN",
+        description="Explain a new Type 2 diabetes diagnosis to an anxious patient and agree a lifestyle and medication plan.",
+        learner_role="General physician", learner_objective="Explain clearly, check understanding (teach-back), and agree a plan the patient will follow.",
+        persona_name="Lakshmi Menon", persona_role="52-year-old patient, school principal",
+        persona_personality="Anxious, has heard myths about insulin, asks many questions.",
+        persona_background="HbA1c 8.1%, family history of diabetes; mother had complications.",
+        persona_hidden_goals="Terrified of needles and of ending up like her mother; needs reassurance and simple steps.",
+        opening_line="Doctor, the lab said my sugar is high. Does this mean I'll need insulin injections for life?",
+        voice_speaker="arya", tags="patient communication, empathy, teach-back",
+        rubric=[R("Clarity", "Plain language, no medical jargon", 2), R("Empathy", "Addressed fears explicitly", 2),
+                R("Shared Decision Making", "Involved patient in the plan"), R("Teach-back", "Checked understanding"),
+                R("Safety-netting", "Explained warning signs and follow-up")],
+    ),
+    dict(
+        title="கடன் வசூல் அழைப்பு (Loan EMI Collection in Tamil)", category="collections", difficulty="hard", language="ta-IN",
+        description="Call a borrower who has missed two personal-loan EMIs. Follow fair-practice guidelines.",
+        learner_role="Collections officer, NBFC", learner_objective="Understand the reason, stay compliant and respectful, and secure a payment commitment.",
+        persona_name="முருகன்", persona_role="Auto-rickshaw owner, borrower",
+        persona_personality="Embarrassed and defensive, gets irritated if threatened.",
+        persona_background="Missed 2 EMIs of ₹6,200 after his vehicle broke down; income recovering now.",
+        persona_hidden_goals="Can pay one EMI this Friday and the rest in 3 weeks if offered a plan.",
+        opening_line="வணக்கம்... யாரு பேசுறீங்க? மறுபடியும் லோன் பத்தியா?",
+        voice_speaker="abhilash", tags="collections, compliance, tamil",
+        rubric=[R("Compliance & Respect", "No threats, followed fair-practice code", 3), R("Empathy", "Understood the hardship"),
+                R("Problem Solving", "Offered a realistic repayment plan", 2), R("Commitment", "Secured a specific promise-to-pay date", 2)],
+    ),
+    dict(
+        title="Upsell: Bank Relationship Manager (Easy)", category="sales", difficulty="easy", language="en-IN",
+        description="A long-time savings customer visits the branch; explore whether a SIP or fixed deposit suits them.",
+        learner_role="Bank relationship manager", learner_objective="Identify a goal and recommend a suitable product without being pushy.",
+        persona_name="Sanjay Gupta", persona_role="IT professional, 34",
+        persona_personality="Friendly, curious, a bit risk-averse.",
+        persona_background="₹6 lakh idle in savings; planning a home down-payment in 3 years.",
+        persona_hidden_goals="Wants safety but also better returns than savings account.",
+        opening_line="Hi, I just came to update my KYC, but the teller said you wanted to talk to me?",
+        voice_speaker="hitesh", tags="cross-sell, banking, needs analysis",
+        rubric=[R("Rapport", "Warm, client-first opening"), R("Needs Analysis", "Asked about goals, horizon, risk", 2),
+                R("Suitability", "Recommended an appropriate product", 2), R("Clarity", "Explained returns & risks simply")],
+    ),
+]
+
+
+def seed(db: Session) -> None:
+    """Insert demo users and scenarios if the database is empty."""
+    if db.exec(select(User)).first():
+        return
+    admin = User(email="admin@aalai.local", name="Aalai Admin", role=Role.ADMIN, team="Sales",
+                 password_hash=hash_password("admin123"))
+    manager = User(email="manager@aalai.local", name="Meera Manager", role=Role.MANAGER, team="Sales",
+                   password_hash=hash_password("manager123"))
+    learners = [
+        User(email="learner@aalai.local", name="Rohan Learner", team="Sales", password_hash=hash_password("learner123")),
+        User(email="kavya@aalai.local", name="Kavya Sharma", team="Sales", password_hash=hash_password("learner123")),
+    ]
+    db.add_all([admin, manager, *learners])
+    for sc in SCENARIOS:
+        rubric = sc.pop("rubric")
+        db.add(Scenario(**sc, rubric_json=json.dumps(rubric, ensure_ascii=False), created_by=admin.id))
+        sc["rubric"] = rubric  # keep module constant intact for re-use (e.g. tests)
+    db.commit()

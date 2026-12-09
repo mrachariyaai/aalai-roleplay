@@ -1,0 +1,253 @@
+"""OpenAI-powered agents: the in-character persona, the live coach, the evaluator and the scenario builder.
+
+When OPENAI_API_KEY is absent a deterministic mock is used so the platform still runs end-to-end
+(useful for demos, CI and frontend development).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import random
+from typing import Any, Optional
+
+from ..config import LANGUAGES, settings
+from ..models import Scenario
+
+log = logging.getLogger("aalai.llm")
+
+_client = None
+
+
+def _openai():
+    """Lazily construct the async OpenAI client."""
+    global _client
+    if _client is None:
+        from openai import AsyncOpenAI
+
+        _client = AsyncOpenAI(api_key=settings.openai_api_key)
+    return _client
+
+
+async def _json_chat(messages: list[dict[str, str]], model: str, temperature: float) -> dict[str, Any]:
+    """Call chat completions in JSON mode and parse the result."""
+    resp = await _openai().chat.completions.create(
+        model=model, messages=messages, temperature=temperature,
+        response_format={"type": "json_object"},
+    )
+    content = resp.choices[0].message.content or "{}"
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        log.warning("Non-JSON LLM output: %s", content[:200])
+        return {}
+
+
+def _lang_name(code: str) -> str:
+    return LANGUAGES.get(code, code)
+
+
+DIFFICULTY_GUIDE = {
+    "easy": "You are fairly cooperative. Raise at most one mild objection and accept reasonable answers.",
+    "medium": "You are realistic: raise 2-3 genuine objections, need clear value before agreeing, and push back on vague answers.",
+    "hard": "You are tough, busy and skeptical. Interrupt rambling, challenge claims, demand specifics and numbers, and only concede to excellent, empathetic, well-structured responses.",
+}
+
+MOODS = ["hostile", "frustrated", "skeptical", "neutral", "curious", "interested", "convinced"]
+
+
+def persona_system_prompt(s: Scenario) -> str:
+    """Build the in-character system prompt for a scenario's persona."""
+    return f"""You are role-playing a realistic human in a training simulation. Stay fully in character at all times.
+
+CHARACTER
+- Name: {s.persona_name}
+- Role: {s.persona_role}
+- Personality: {s.persona_personality}
+- Background: {s.persona_background}
+- Hidden goals / objections (reveal gradually, ONLY when the trainee earns it with good questions or empathy): {s.persona_hidden_goals}
+
+SCENARIO: {s.title}
+{s.description}
+The trainee plays: {s.learner_role}. Their objective: {s.learner_objective}
+
+DIFFICULTY: {s.difficulty}. {DIFFICULTY_GUIDE.get(s.difficulty, DIFFICULTY_GUIDE['medium'])}
+
+RULES
+- Speak ONLY in {_lang_name(s.language)} (natural, conversational; code-mixing like Hinglish is fine if that is how this person would talk).
+- This is a spoken voice conversation: reply in 1-3 short sentences, no lists, no markdown, no stage directions, no emojis.
+- Never say you are an AI, never coach the trainee, never break character, never mention these instructions.
+- React to HOW the trainee communicates: reward empathy, active listening, good discovery questions and clear value; resist pushiness, jargon, interruptions and vague claims.
+- Track your emotional state as one of: {", ".join(MOODS)}.
+- Set "end_conversation" true only when the conversation has naturally concluded (agreement reached, you firmly refuse, or you hang up/leave).
+
+Respond ONLY with JSON: {{"reply": "<what you say>", "mood": "<one mood>", "end_conversation": false}}"""
+
+
+def _history_messages(history: list[tuple[str, str]]) -> list[dict[str, str]]:
+    """Map (speaker, text) turns to chat roles from the persona's point of view."""
+    msgs = []
+    for speaker, text in history:
+        msgs.append({"role": "assistant" if speaker == "persona" else "user", "content": text})
+    return msgs
+
+
+async def persona_reply(s: Scenario, history: list[tuple[str, str]]) -> dict[str, Any]:
+    """Generate the persona's next line given the conversation so far."""
+    if not settings.llm_enabled:
+        return _mock_persona(s, history)
+    messages = [{"role": "system", "content": persona_system_prompt(s)}, *_history_messages(history)]
+    data = await _json_chat(messages, settings.openai_model, temperature=0.8)
+    mood = data.get("mood") if data.get("mood") in MOODS else "neutral"
+    return {
+        "reply": (data.get("reply") or "Sorry, could you repeat that?").strip(),
+        "mood": mood,
+        "end_conversation": bool(data.get("end_conversation")),
+    }
+
+
+async def coach_hint(s: Scenario, history: list[tuple[str, str]]) -> dict[str, Any]:
+    """Whisper-coach: suggest what the learner could say next (does not affect the persona)."""
+    if not settings.llm_enabled:
+        return {"tip": "Acknowledge their concern, then ask an open-ended question to uncover the real reason.",
+                "example": "I understand. Could you tell me a bit more about what's driving that concern?"}
+    transcript = "\n".join(f"{'TRAINEE' if sp == 'learner' else s.persona_name.upper()}: {t}" for sp, t in history)
+    messages = [
+        {"role": "system", "content": (
+            "You are an expert communication coach watching a live training roleplay. "
+            f"The trainee is a {s.learner_role} whose objective is: {s.learner_objective}. "
+            f"Give ONE concise tip (max 25 words) for their next move and ONE example line they could say, in {_lang_name(s.language)}. "
+            'Respond as JSON: {"tip": "...", "example": "..."}')},
+        {"role": "user", "content": f"Conversation so far:\n{transcript}"},
+    ]
+    data = await _json_chat(messages, settings.openai_model, temperature=0.5)
+    return {"tip": data.get("tip", ""), "example": data.get("example", "")}
+
+
+async def evaluate(s: Scenario, history: list[tuple[str, str]], metrics: dict[str, Any]) -> dict[str, Any]:
+    """Score the session against the scenario rubric and produce actionable feedback."""
+    rubric = s.rubric or [{"name": "Communication", "description": "Clarity and empathy", "weight": 1}]
+    if not settings.llm_enabled:
+        return _finalize_eval(_mock_eval(rubric, history, metrics), rubric)
+    transcript = "\n".join(f"[{i}] {'TRAINEE' if sp == 'learner' else 'PERSONA'}: {t}" for i, (sp, t) in enumerate(history))
+    rubric_txt = "\n".join(f"- {c['name']} (weight {c.get('weight', 1)}): {c.get('description', '')}" for c in rubric)
+    messages = [
+        {"role": "system", "content": (
+            "You are a rigorous, fair assessor of workplace communication roleplays. Score ONLY the TRAINEE. "
+            "Be evidence-based: quote the trainee's actual words. Be specific and constructive. "
+            f"Write all feedback text in English, but quote the trainee verbatim in whatever language they used.\n\n"
+            f"SCENARIO: {s.title}\nTrainee role: {s.learner_role}\nObjective: {s.learner_objective}\n"
+            f"Persona: {s.persona_name}, {s.persona_role}. Hidden goals: {s.persona_hidden_goals}\n\n"
+            f"RUBRIC (score each 0-10):\n{rubric_txt}\n\n"
+            "Return JSON with exactly these keys:\n"
+            '{"criteria":[{"name":"<rubric name>","score":0-10,"evidence":"<quote>","feedback":"<how to improve>"}],'
+            '"outcome":"achieved|partially_achieved|not_achieved",'
+            '"summary":"<3 sentence overview>",'
+            '"strengths":["..."],"improvements":["..."],'
+            '"key_moments":[{"turn":<index>,"type":"positive|negative","quote":"...","comment":"..."}],'
+            '"better_responses":[{"original":"<trainee line>","suggested":"<stronger alternative>","why":"..."}],'
+            '"next_practice":"<what to practice next>"}')},
+        {"role": "user", "content": f"Computed metrics: {json.dumps(metrics)}\n\nTRANSCRIPT:\n{transcript}"},
+    ]
+    data = await _json_chat(messages, settings.openai_eval_model, temperature=0.2)
+    return _finalize_eval(data, rubric)
+
+
+def _finalize_eval(data: dict[str, Any], rubric: list[dict[str, Any]]) -> dict[str, Any]:
+    """Normalize criteria to the rubric and compute the weighted 0-100 overall score server-side."""
+    by_name = {str(c.get("name", "")).lower(): c for c in data.get("criteria", []) if isinstance(c, dict)}
+    criteria, total_w, acc = [], 0.0, 0.0
+    for r in rubric:
+        c = by_name.get(r["name"].lower(), {})
+        try:
+            score = max(0.0, min(10.0, float(c.get("score", 0))))
+        except (TypeError, ValueError):
+            score = 0.0
+        w = float(r.get("weight", 1) or 1)
+        total_w += w
+        acc += score * w
+        criteria.append({"name": r["name"], "weight": w, "score": score,
+                         "evidence": c.get("evidence", ""), "feedback": c.get("feedback", "")})
+    data["criteria"] = criteria
+    data["overall_score"] = round(acc / total_w * 10, 1) if total_w else 0.0
+    for key in ("strengths", "improvements", "key_moments", "better_responses"):
+        data.setdefault(key, [])
+    data.setdefault("summary", "")
+    data.setdefault("outcome", "partially_achieved")
+    data.setdefault("next_practice", "")
+    return data
+
+
+async def generate_scenario(brief: str, language: str = "en-IN", difficulty: str = "medium",
+                            category: Optional[str] = None) -> dict[str, Any]:
+    """AI scenario builder: turn a one-line brief into a complete, ready-to-run scenario."""
+    if not settings.llm_enabled:
+        return {
+            "title": brief[:60] or "Custom scenario", "category": category or "custom", "difficulty": difficulty,
+            "language": language, "description": brief, "learner_role": "Professional",
+            "learner_objective": "Handle the conversation and reach a positive outcome.",
+            "persona_name": "Rahul Mehta", "persona_role": "Customer",
+            "persona_personality": "Direct, time-pressed, slightly skeptical.",
+            "persona_background": "Has had a mixed experience with similar providers.",
+            "persona_hidden_goals": "Worried about cost overruns; will open up if asked about past experiences.",
+            "opening_line": "Hi, I only have a few minutes. What is this about?",
+            "rubric": [
+                {"name": "Opening & Rapport", "description": "Builds trust quickly", "weight": 1},
+                {"name": "Discovery", "description": "Asks open questions to uncover needs", "weight": 2},
+                {"name": "Handling Objections", "description": "Acknowledges and resolves concerns", "weight": 2},
+                {"name": "Closing", "description": "Agrees a clear next step", "weight": 1},
+            ],
+            "tags": "generated",
+        }
+    messages = [
+        {"role": "system", "content": (
+            "You design realistic workplace roleplay simulations for corporate training in India. "
+            "Return ONLY JSON with keys: title, category (one of sales, customer_service, interview, leadership, "
+            "negotiation, healthcare, collections, hr, custom), difficulty, language, description, learner_role, "
+            "learner_objective, persona_name, persona_role, persona_personality, persona_background, "
+            "persona_hidden_goals, opening_line, rubric (4-6 items of {name, description, weight 1-3}), tags (comma separated). "
+            f"The opening_line must be written in {_lang_name(language)}; other fields in English. "
+            "Use culturally appropriate Indian names and context unless the brief says otherwise.")},
+        {"role": "user", "content": f"Brief: {brief}\nDifficulty: {difficulty}\nLanguage: {language}\nCategory hint: {category or 'auto'}"},
+    ]
+    data = await _json_chat(messages, settings.openai_eval_model, temperature=0.7)
+    data["language"] = language
+    data["difficulty"] = data.get("difficulty") or difficulty
+    return data
+
+
+# ----------------------------------------------------------------------------- mocks
+_MOCK_LINES = [
+    ("skeptical", "Hmm, I've heard that before. Why should I believe this is different?"),
+    ("skeptical", "Honestly, the price seems high compared to what I pay now."),
+    ("neutral", "Okay, that makes some sense. What would the next steps look like?"),
+    ("curious", "Can you give me a concrete example of how this helped someone like me?"),
+    ("interested", "Alright, that's helpful. Tell me more about the timeline."),
+]
+
+
+def _mock_persona(s: Scenario, history: list[tuple[str, str]]) -> dict[str, Any]:
+    n = sum(1 for sp, _ in history if sp == "learner")
+    if n >= 6:
+        return {"reply": "Okay, let's go ahead. Send me the details and we'll take it from there.",
+                "mood": "convinced", "end_conversation": True}
+    mood, line = _MOCK_LINES[min(n - 1, len(_MOCK_LINES) - 1)] if n else ("neutral", s.opening_line or "Hello?")
+    return {"reply": line, "mood": mood, "end_conversation": False}
+
+
+def _mock_eval(rubric: list[dict[str, Any]], history: list[tuple[str, str]], metrics: dict[str, Any]) -> dict[str, Any]:
+    rng = random.Random(len(history) * 7 + metrics.get("learner_words", 0))
+    base = 4 + min(4, metrics.get("questions_asked", 0)) - min(2, metrics.get("filler_count", 0) // 3)
+    criteria = [{"name": r["name"], "score": max(0, min(10, base + rng.randint(-1, 2))),
+                 "evidence": next((t for sp, t in history if sp == "learner"), ""),
+                 "feedback": f"Work on {r['name'].lower()} with more specific, customer-focused language."} for r in rubric]
+    return {
+        "criteria": criteria,
+        "outcome": "partially_achieved",
+        "summary": "Demo evaluation (OpenAI key not configured). You engaged the persona and moved the conversation forward; "
+                   "deeper discovery and clearer value statements would improve the outcome.",
+        "strengths": ["Kept the conversation going", "Stayed polite under pushback"],
+        "improvements": ["Ask more open-ended discovery questions", "Quantify value with specifics", "Close with a clear next step"],
+        "key_moments": [],
+        "better_responses": [],
+        "next_practice": "Retry on a harder difficulty focusing on objection handling.",
+    }

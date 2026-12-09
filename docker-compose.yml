@@ -1,0 +1,15 @@
+services:
+  app:
+    build: .
+    ports: ["8000:8000"]
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://aalai:aalai@db:5432/aalai
+      CORS_ORIGINS: http://localhost:8000
+    depends_on: [db]
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: aalai, POSTGRES_PASSWORD: aalai, POSTGRES_DB: aalai }
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:

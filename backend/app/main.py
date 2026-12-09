@@ -1,0 +1,71 @@
+"""AALAI Roleplay — AI roleplay simulation platform (OpenAI + Sarvam STT/TTS)."""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlmodel import Session
+
+from .config import settings
+from .db import engine, init_db
+from .routers import analytics, assignments, auth, scenarios, sessions
+from .seed import seed
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Create tables and seed demo content on startup."""
+    init_db()
+    if settings.seed_demo:
+        with Session(engine) as db:
+            seed(db)
+    yield
+
+
+app = FastAPI(title="AALAI Roleplay API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_: Request, exc: HTTPException):
+    """Standard AALAI error envelope."""
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code, message = detail.get("code", "ERROR"), detail.get("message", "")
+    else:
+        code = {400: "BAD_REQUEST", 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND",
+                409: "CONFLICT", 413: "TOO_LARGE", 503: "UNAVAILABLE"}.get(exc.status_code, "ERROR")
+        message = str(detail)
+    return JSONResponse(status_code=exc.status_code, content={"status": "error", "code": code, "message": message})
+
+
+for r in (auth.router, scenarios.router, sessions.router, analytics.router, assignments.router):
+    app.include_router(r)
+
+
+@app.get("/api/v1/health")
+def health():
+    """Liveness + provider status."""
+    return {"status": "ok", "llm": "openai" if settings.llm_enabled else "mock",
+            "voice": "sarvam" if settings.voice_enabled else "browser-fallback"}
+
+
+# Serve the built React app (frontend/dist) from the same origin in production.
+_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if _dist.exists():
+    app.mount("/assets", StaticFiles(directory=_dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        """SPA fallback to index.html."""
+        f = (_dist / path).resolve()
+        safe = f.is_relative_to(_dist.resolve()) and f.is_file()
+        return FileResponse(f if path and safe else _dist / "index.html")
