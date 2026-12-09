@@ -18,10 +18,13 @@ track team skill gaps.
 | **Live voice with barge-in** | Hands-free streaming conversation: the mic streams continuously, the persona answers when you pause, its reply is spoken while it is still being written, and you can **interrupt it mid-sentence just by talking**. Push-to-talk remains available. |
 | Live coach | "Coach hint" whispers a tip + example line (usage is counted in the report). |
 | Timer & limits | Per-scenario duration and max turns. |
-| Feedback report | Weighted 0–100 score, outcome, per-criterion score with quoted evidence & feedback, strengths, improvements, key moments highlighted in the transcript, "say it better" rewrites, next practice suggestion. |
-| Conversation metrics | Talk ratio, questions asked, filler words (incl. Hinglish), words/minute, longest monologue, duration. |
-| My progress | Score trend, skill averages, focus areas, per-category scores, history. |
-| Manager tools | Scenario Builder (full persona + rubric editor, Sarvam voice preview), **AI scenario generator** from a one-line brief, assignments with due date and pass score, team analytics (leaderboard, skill gaps, hardest scenarios, recent sessions → review any report). |
+| **Scoring system** | Composite 0–100 score = 60% conversation skills (rubric) + 25% delivery (measured) + 15% outcome, with hint penalty and a short-session cap; proficiency level (Beginner → Expert), pass/fail against the pass mark, and deltas versus your last attempt. |
+| **Improvement plan** | Your 3 biggest gaps ranked, each with what happened (quoted), a personal tip and an example line, a named technique (SPIN, LAER, STAR…), a drill, and one-click "retry with this focus" / recommended scenarios. |
+| Feedback report | Per-criterion score with quoted evidence & feedback, delivery scorecard against targets, strengths, key moments highlighted in the transcript, "say it better" rewrites. |
+| **Multilingual** | Whole interface in 11 Indian languages (machine-translated once, cached), feedback / improvement plan / coach hints in the learner's language, code-mixed speech (Hinglish etc.) transcription, script-aware word counting and filler words per language. |
+| Conversation metrics | Talk ratio, questions asked, filler words (11 languages + English fillers inside Indic speech), words/minute, longest monologue, interruptions, duration. |
+| My progress | Level, competency profile with trend, a personal development plan, score trend, per-category scores, history. |
+| Manager tools | Scenario Builder (full persona + rubric editor, Sarvam voice preview), **AI scenario generator** from a one-line brief, assignments with due date and pass score, team analytics (leaderboard, competency gaps, **skill heatmap** learner × competency, hardest scenarios, recent sessions → review any report). |
 | Trust & governance | Roles (learner / manager / admin), explicit consent before each session, audio never stored, learner can delete a session, managers see only their team, full audit log (admin). |
 
 Without API keys the app runs in **demo mode**: a scripted persona + heuristic scoring, and browser
@@ -104,13 +107,41 @@ Messages sent from the server: `ready`, `vad`, `transcript`, `learner_final`, `p
 Messages sent from the browser: binary PCM audio, `barge_in`, `playback` (started or ended), and `text` (typed input).
 Use headphones for the best experience. The browser's echo cancellation stops the persona's own voice from counting as an interruption.
 
+## Scoring model
+
+| Part | Weight | How it is measured |
+|---|---|---|
+| Conversation skills | 60% | OpenAI scores each rubric criterion 0–10 with quoted evidence; weighted by the criterion weights. |
+| Delivery | 25% | Deterministic, from the transcript: talk ratio (target per category), questions per turn, fillers per 100 words, longest monologue, pace, interruptions. |
+| Outcome | 15% | Objective achieved 100 · partially 60 · not achieved 20. |
+
+Adjustments: −2 per coach hint (max −6); fewer than 3 learner turns caps the score at 50.
+Levels: Expert ≥ 90, Advanced ≥ 75, Proficient ≥ 60, Developing ≥ 40, Beginner. Pass mark 70, or the assignment's target.
+
+Every rubric criterion maps to one of 8 shared competencies (rapport, discovery, listening, value, objections,
+closing, professionalism, delivery) — set explicitly in the Scenario Builder or auto-detected from its name.
+That is what lets the platform build a skill profile across different scenarios, rank gaps into an improvement
+plan, attach a technique and drill to each, and recommend the next scenarios that train it. Learners can pick a
+**practice focus** before a session; the coach and report then concentrate on it. See
+`GET /api/v1/analytics/framework` and `backend/app/services/scoring.py`.
+
+## Multilingual
+
+- **Interface:** choose a language in the sidebar. The UI is written in English; strings are sent to
+  `POST /api/v1/i18n/translate`, translated once by OpenAI, stored in the `translation` table and cached in the browser.
+- **Feedback:** the learner's language (same setting, saved on the profile) is used for the report, the improvement
+  plan, the development plan and coach hints. Example lines stay in the scenario's language.
+- **Speech:** tick "I mix languages" on the briefing to use Sarvam's code-mix transcription (Hinglish, Tanglish…).
+  Code-mixing is never penalised in scoring.
+
 ## API (all under `/api/v1`, responses wrapped as `{status, data, audit_ref?, session_id?}`)
 
 - `auth`: `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
 - `scenarios`: `GET /meta`, `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /generate`, `POST /voice-preview`
 - `sessions`: `POST /` (start, needs consent), `POST /{id}/turn`, `POST /{id}/turn/audio`, `POST /{id}/hint`, `POST /{id}/end`, `GET /`, `GET /{id}`, `DELETE /{id}`
 - `assignments`: `POST /`, `GET /`, `DELETE /{id}`
-- `analytics`: `GET /me`, `GET /team`, `GET /audit` (admin)
+- `analytics`: `GET /me`, `GET /team`, `GET /framework`, `GET /audit` (admin)
+- `i18n`: `GET /languages`, `POST /translate`
 
 Interactive docs at `http://localhost:8000/docs`.
 
@@ -120,7 +151,8 @@ Interactive docs at `http://localhost:8000/docs`.
 cd backend && pytest -q
 ```
 Covers live streaming turn-taking and barge-in (fake Sarvam sockets), the full learner/manager flow in demo mode (consent gate, access control, turns, hints,
-evaluation, assignments, analytics, scenario generation, deletion) and the Sarvam request/response contract.
+evaluation, assignments, analytics, scenario generation, deletion), the scoring engine (delivery targets, composite weights,
+penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, and the Sarvam request/response contract.
 
 ## Roadmap ideas
 - SSO / LMS (SCORM/xAPI) export, certificates

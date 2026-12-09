@@ -1,5 +1,6 @@
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { AppProvider, useApp } from "./context";
+import { I18nProvider, NATIVE_NAMES, useI18n } from "./i18n";
 import { Loading } from "./components/ui";
 import Login from "./pages/Login";
 import Library from "./pages/Library";
@@ -14,7 +15,8 @@ import Builder from "./pages/Builder";
 import AuditLog from "./pages/AuditLog";
 
 function Shell() {
-  const { user, meta, loading, logout } = useApp();
+  const { user, meta, loading, logout, setLanguage } = useApp();
+  const { t, lang, translating } = useI18n();
   const nav = useNavigate();
   if (loading) return <Loading />;
   if (!user) return <Routes><Route path="*" element={<Login />} /></Routes>;
@@ -25,14 +27,14 @@ function Shell() {
       <aside className="sidebar">
         <div className="logo">aalai<span>roleplay</span></div>
         <nav>
-          <NavLink to="/" end>🎭 Practice Library</NavLink>
-          <NavLink to="/assignments">📌 Assignments</NavLink>
-          <NavLink to="/progress">📈 My Progress</NavLink>
-          <NavLink to="/history">🗂️ Session History</NavLink>
-          {isMgr && <div className="nav-section">Manage</div>}
-          {isMgr && <NavLink to="/team">👥 Team Analytics</NavLink>}
-          {isMgr && <NavLink to="/builder">🛠️ Scenario Builder</NavLink>}
-          {user.role === "admin" && <NavLink to="/audit">🔐 Audit Log</NavLink>}
+          <NavLink to="/" end>🎭 {t("Practice Library")}</NavLink>
+          <NavLink to="/assignments">📌 {t("Assignments")}</NavLink>
+          <NavLink to="/progress">📈 {t("My Progress")}</NavLink>
+          <NavLink to="/history">🗂️ {t("Session History")}</NavLink>
+          {isMgr && <div className="nav-section">{t("Manage")}</div>}
+          {isMgr && <NavLink to="/team">👥 {t("Team Analytics")}</NavLink>}
+          {isMgr && <NavLink to="/builder">🛠️ {t("Scenario Builder")}</NavLink>}
+          {user.role === "admin" && <NavLink to="/audit">🔐 {t("Audit Log")}</NavLink>}
         </nav>
         <div className="sidebar-foot">
           {meta && (
@@ -41,8 +43,13 @@ function Shell() {
               <span className={meta.providers.voice === "sarvam" ? "on" : "off"}>Voice: {meta.providers.voice === "sarvam" ? "Sarvam AI" : "browser"}</span>
             </div>
           )}
-          <div className="me"><b>{user.name}</b><small>{user.role} · {user.team}</small></div>
-          <button className="ghost" onClick={() => { logout(); nav("/"); }}>Sign out</button>
+          <label className="lang-switch">🌐 {t("Language")} {translating && <span className="translating">{t("translating…")}</span>}
+            <select value={lang} onChange={(e) => setLanguage(e.target.value)}>
+              {Object.entries(meta?.languages ?? { "en-IN": "English (India)" }).map(([k, v]) => <option key={k} value={k}>{NATIVE_NAMES[k] ? `${NATIVE_NAMES[k]} · ${v}` : v}</option>)}
+            </select>
+          </label>
+          <div className="me"><b>{user.name}</b><small>{t(user.role)} · {user.team}</small></div>
+          <button className="ghost" onClick={() => { logout(); nav("/"); }}>{t("Sign out")}</button>
         </div>
       </aside>
       <main className="content">
@@ -66,5 +73,5 @@ function Shell() {
 }
 
 export default function App() {
-  return <AppProvider><Shell /></AppProvider>;
+  return <I18nProvider><AppProvider><Shell /></AppProvider></I18nProvider>;
 }

@@ -171,7 +171,8 @@ async def persona_reply(s: Scenario, history: list[tuple[str, str]]) -> dict[str
     }
 
 
-async def coach_hint(s: Scenario, history: list[tuple[str, str]]) -> dict[str, Any]:
+async def coach_hint(s: Scenario, history: list[tuple[str, str]], focus: Optional[str] = None,
+                     feedback_language: Optional[str] = None) -> dict[str, Any]:
     """Whisper-coach: suggest what the learner could say next (does not affect the persona)."""
     if not settings.llm_enabled:
         return {"tip": "Acknowledge their concern, then ask an open-ended question to uncover the real reason.",
@@ -181,7 +182,9 @@ async def coach_hint(s: Scenario, history: list[tuple[str, str]]) -> dict[str, A
         {"role": "system", "content": (
             "You are an expert communication coach watching a live training roleplay. "
             f"The trainee is a {s.learner_role} whose objective is: {s.learner_objective}. "
-            f"Give ONE concise tip (max 25 words) for their next move and ONE example line they could say, in {_lang_name(s.language)}. "
+            + (f"They chose to practise '{focus}' this attempt, so favour tips about that skill. " if focus else "")
+            + f"Give ONE concise tip (max 25 words) for their next move, written in {_lang_name(feedback_language or s.language)}, "
+            f"and ONE example line they could say, in {_lang_name(s.language)}. "
             'Respond as JSON: {"tip": "...", "example": "..."}')},
         {"role": "user", "content": f"Conversation so far:\n{transcript}"},
     ]
@@ -189,33 +192,68 @@ async def coach_hint(s: Scenario, history: list[tuple[str, str]]) -> dict[str, A
     return {"tip": data.get("tip", ""), "example": data.get("example", "")}
 
 
-async def evaluate(s: Scenario, history: list[tuple[str, str]], metrics: dict[str, Any]) -> dict[str, Any]:
+async def evaluate(s: Scenario, history: list[tuple[str, str]], metrics: dict[str, Any],
+                   feedback_language: str = "en-IN", focus: Optional[str] = None) -> dict[str, Any]:
     """Score the session against the scenario rubric and produce actionable feedback."""
     rubric = s.rubric or [{"name": "Communication", "description": "Clarity and empathy", "weight": 1}]
     if not settings.llm_enabled:
         return _finalize_eval(_mock_eval(rubric, history, metrics), rubric)
     transcript = "\n".join(f"[{i}] {'TRAINEE' if sp == 'learner' else 'PERSONA'}: {t}" for i, (sp, t) in enumerate(history))
-    rubric_txt = "\n".join(f"- {c['name']} (weight {c.get('weight', 1)}): {c.get('description', '')}" for c in rubric)
+    from .scoring import COMPETENCIES, map_competency
+
+    rubric_txt = "\n".join(
+        f"- {c['name']} (weight {c.get('weight', 1)}, competency {c.get('competency') or map_competency(c['name'], c.get('description', ''))}): "
+        f"{c.get('description', '')}" for c in rubric)
+    comp_keys = ", ".join(COMPETENCIES)
     messages = [
         {"role": "system", "content": (
             "You are a rigorous, fair assessor of workplace communication roleplays. Score ONLY the TRAINEE. "
             "Be evidence-based: quote the trainee's actual words. Be specific and constructive. "
-            f"Write all feedback text in English, but quote the trainee verbatim in whatever language they used.\n\n"
-            f"SCENARIO: {s.title}\nTrainee role: {s.learner_role}\nObjective: {s.learner_objective}\n"
+            f"Write all feedback text in {_lang_name(feedback_language)}, but quote the trainee verbatim in whatever language they used. "
+            "Code-mixed speech (e.g. Hinglish) is normal and must not be penalised.\n\n"
+            + (f"The trainee chose to focus on the competency '{focus}' this attempt; comment on it explicitly.\n" if focus else "")
+            + f"SCENARIO: {s.title}\nTrainee role: {s.learner_role}\nObjective: {s.learner_objective}\n"
             f"Persona: {s.persona_name}, {s.persona_role}. Hidden goals: {s.persona_hidden_goals}\n\n"
             f"RUBRIC (score each 0-10):\n{rubric_txt}\n\n"
             "Return JSON with exactly these keys:\n"
-            '{"criteria":[{"name":"<rubric name>","score":0-10,"evidence":"<quote>","feedback":"<how to improve>"}],'
+            '{"criteria":[{"name":"<rubric name>","competency":"<one of: ' + comp_keys + '>","score":0-10,"evidence":"<quote>","feedback":"<how to improve>"}],'
             '"outcome":"achieved|partially_achieved|not_achieved",'
             '"summary":"<3 sentence overview>",'
             '"strengths":["..."],"improvements":["..."],'
             '"key_moments":[{"turn":<index>,"type":"positive|negative","quote":"...","comment":"..."}],'
             '"better_responses":[{"original":"<trainee line>","suggested":"<stronger alternative>","why":"..."}],'
-            '"next_practice":"<what to practice next>"}')},
+            '"focus_tips":[{"competency":"<key of a weak competency>","action":"<one specific thing to do differently next time, referencing this conversation>","example_phrase":"<a line they could say, in the conversation language>"}],'
+            '"next_practice":"<what to practice next>"}\n'
+            "Give focus_tips for the 2-3 weakest competencies. Scores: 9-10 exceptional, 7-8 solid, 5-6 adequate with clear gaps, "
+            "3-4 weak, 0-2 absent or harmful. Do not give credit for things the trainee did not actually say.")},
         {"role": "user", "content": f"Computed metrics: {json.dumps(metrics)}\n\nTRANSCRIPT:\n{transcript}"},
     ]
     data = await _json_chat(messages, settings.openai_eval_model, temperature=0.2)
     return _finalize_eval(data, rubric)
+
+
+_translation_cache: dict[tuple[str, str], str] = {}
+
+
+async def translate_texts(texts: list[str], language: str) -> list[str]:
+    """Translate short UI/coaching texts into `language` (cached; unchanged for English or demo mode)."""
+    if language.startswith("en") or not texts or not settings.llm_enabled:
+        return texts
+    todo = sorted({t for t in texts if t and (t, language) not in _translation_cache})
+    if todo:
+        messages = [
+            {"role": "system", "content": (
+                f"Translate each string into {_lang_name(language)} for a workplace-training app. Keep it natural and concise; "
+                "keep technique names (e.g. SPIN, LAER, STAR), numbers, placeholders like {name} and quoted example lines "
+                'recognisable. The word persona means the AI character the learner talks to (not personality). Return JSON {"t": [translations in the same order]}.')},
+            {"role": "user", "content": json.dumps(todo, ensure_ascii=False)},
+        ]
+        data = await _json_chat(messages, settings.openai_model, temperature=0.1)
+        out = data.get("t") if isinstance(data.get("t"), list) else []
+        for src, dst in zip(todo, out):
+            if isinstance(dst, str) and dst.strip():
+                _translation_cache[(src, language)] = dst
+    return [_translation_cache.get((t, language), t) for t in texts]
 
 
 def _finalize_eval(data: dict[str, Any], rubric: list[dict[str, Any]]) -> dict[str, Any]:
@@ -231,10 +269,14 @@ def _finalize_eval(data: dict[str, Any], rubric: list[dict[str, Any]]) -> dict[s
         w = float(r.get("weight", 1) or 1)
         total_w += w
         acc += score * w
-        criteria.append({"name": r["name"], "weight": w, "score": score,
+        comp = r.get("competency") or c.get("competency")
+        criteria.append({"name": r["name"], "weight": w, "score": score, "competency": comp,
                          "evidence": c.get("evidence", ""), "feedback": c.get("feedback", "")})
     data["criteria"] = criteria
-    data["overall_score"] = round(acc / total_w * 10, 1) if total_w else 0.0
+    data["rubric_score"] = round(acc / total_w * 10, 1) if total_w else 0.0
+    data["overall_score"] = data["rubric_score"]  # replaced by the composite score in sessions.end
+    if not isinstance(data.get("focus_tips"), list):
+        data["focus_tips"] = []
     for key in ("strengths", "improvements", "key_moments", "better_responses"):
         data.setdefault(key, [])
     data.setdefault("summary", "")
@@ -316,4 +358,6 @@ def _mock_eval(rubric: list[dict[str, Any]], history: list[tuple[str, str]], met
         "key_moments": [],
         "better_responses": [],
         "next_practice": "Retry on a harder difficulty focusing on objection handling.",
+        "focus_tips": [{"competency": "discovery", "action": "Ask two open questions about their current process before proposing anything.",
+                        "example_phrase": "What happens today when a lead goes quiet?"}],
     }

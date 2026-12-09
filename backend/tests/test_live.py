@@ -17,7 +17,7 @@ from app.services.live import SentenceChunker
 class FakeSTT:
     """b"SAY:<text>" -> speech_start, transcript, speech_end.  b"START" -> speech_start only."""
 
-    def __init__(self, language):
+    def __init__(self, language, mode="transcribe"):
         self.q: asyncio.Queue = asyncio.Queue()
         self.received = 0
 

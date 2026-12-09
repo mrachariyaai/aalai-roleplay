@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, Scenario } from "../api";
 import { useApp } from "../context";
+import { useT } from "../i18n";
 import { Badge, Loading, scoreColor } from "../components/ui";
 
 export default function Library() {
+  const t = useT();
   const { meta } = useApp();
   const [items, setItems] = useState<Scenario[] | null>(null);
   const [cat, setCat] = useState("");
@@ -26,19 +28,19 @@ export default function Library() {
   return (
     <>
       <header className="page-head">
-        <div><h1>Practice Library</h1><p className="muted">Pick a simulation, meet your AI persona, and practise out loud.</p></div>
+        <div><h1>{t("Practice Library")}</h1><p className="muted">{t("Pick a simulation, meet your AI persona, and practise out loud.")}</p></div>
       </header>
       <div className="filters">
-        <input placeholder="Search scenarios…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input placeholder={t("Search scenarios…")} value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={cat} onChange={(e) => setCat(e.target.value)}>
-          <option value="">All categories</option>
+          <option value="">{t("All categories")}</option>
           {meta && Object.entries(meta.categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select value={diff} onChange={(e) => setDiff(e.target.value)}>
-          <option value="">Any difficulty</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
+          <option value="">{t("Any difficulty")}</option><option value="easy">{t("Easy")}</option><option value="medium">{t("Medium")}</option><option value="hard">{t("Hard")}</option>
         </select>
         <select value={lang} onChange={(e) => setLang(e.target.value)}>
-          <option value="">Any language</option>
+          <option value="">{t("Any language")}</option>
           {meta && Object.entries(meta.languages).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
@@ -47,8 +49,8 @@ export default function Library() {
           {shown.map((s) => (
             <Link to={`/scenario/${s.id}`} key={s.id} className="scenario-card">
               <div className="sc-top">
-                <Badge>{s.category_label}</Badge>
-                <Badge tone={s.difficulty}>{s.difficulty}</Badge>
+                <Badge>{t(s.category_label)}</Badge>
+                <Badge tone={s.difficulty}>{t(s.difficulty)}</Badge>
                 <Badge tone="lang">{s.language_label}</Badge>
               </div>
               <h3>{s.title}</h3>
@@ -58,12 +60,12 @@ export default function Library() {
                 <div><b>{s.persona_name}</b><small>{s.persona_role}</small></div>
               </div>
               <div className="sc-foot">
-                <span>⏱ {s.duration_minutes} min</span>
-                {s.stats?.attempts ? <span>Best <b style={{ color: scoreColor(s.stats.best_score) }}>{Math.round(s.stats.best_score ?? 0)}</b> · {s.stats.attempts} tries</span> : <span className="muted">Not attempted</span>}
+                <span>⏱ {t("{n} min", { n: s.duration_minutes })}</span>
+                {s.stats?.attempts ? <span>{t("Best")} <b style={{ color: scoreColor(s.stats.best_score) }}>{Math.round(s.stats.best_score ?? 0)}</b> · {t("{n} tries", { n: s.stats.attempts })}</span> : <span className="muted">{t("Not attempted")}</span>}
               </div>
             </Link>
           ))}
-          {!shown.length && <p className="muted">No scenarios match your filters.</p>}
+          {!shown.length && <p className="muted">{t("No scenarios match your filters.")}</p>}
         </div>
       )}
     </>

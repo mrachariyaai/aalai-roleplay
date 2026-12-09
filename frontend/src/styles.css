@@ -1,6 +1,7 @@
 :root {
   --brand: #5b4bff; --brand-2: #8f5bff; --bg: #f6f7fb; --panel: #fff; --text: #171a2b; --muted: #6b7088;
   --line: #e6e8f0; --good: #16a34a; --warn: #f59e0b; --bad: #ef4444; --radius: 14px;
+  --good-bg: #bbf7d0; --ok-bg: #dcfce7; --warn-bg: #fef3c7; --bad-bg: #fecaca;
   font-family: Inter, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, sans-serif;
   color: var(--text); background: var(--bg);
 }
@@ -162,3 +163,47 @@ blockquote { margin: .3rem 0; padding: .3rem .7rem; border-left: 3px solid var(-
 .bubble.cut p::after { content: " —"; color: var(--bad); }
 .caret { animation: blink 1s infinite; color: var(--brand); }
 .center-text { text-align: center; font-size: .85rem; }
+
+/* ---- scoring v2 ---- */
+.breakdown { display: grid; gap: .3rem; margin-top: .6rem; }
+.breakdown-item { display: flex; align-items: center; gap: .5rem; } .breakdown-item .bar { flex: 1; }
+.adjustment { margin: .1rem 0; font-size: .85rem; color: #b45309; }
+.compare { margin: .4rem 0 0; font-size: .9rem; color: var(--muted); }
+.delta { font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.delta.up { color: var(--good); } .delta.down { color: var(--bad); } .delta.flat { color: var(--muted); }
+.badge.level { font-weight: 700; }
+.section-title { margin: 1.4rem 0 .6rem; font-size: 1.2rem; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.plan-card { display: flex; flex-direction: column; gap: .5rem; border-top: 4px solid var(--brand); }
+.plan-card.focus { border-top-color: #0ea5e9; }
+.plan-card h3 { margin: 0; }
+.plan-card p { margin: .2rem 0; }
+.plan-head { display: flex; align-items: center; gap: .6rem; }
+.rank { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--brand); color: #fff; font-weight: 700; flex: none; }
+.plan-card .tip { background: #eef2ff; padding: .5rem .7rem; border-radius: 10px; }
+.plan-card .phrase { background: #f0fdf4; padding: .5rem .7rem; border-radius: 10px; font-style: italic; }
+.plan-card .technique { border-left: 3px solid var(--brand); padding-left: .6rem; }
+.plan-card .technique p { font-size: .9rem; color: var(--muted); }
+.plan-card .drill { font-size: .9rem; }
+.plan-card details { font-size: .9rem; } .plan-card summary { cursor: pointer; color: var(--brand); }
+.plan-card .issues { margin: 0; padding-left: 1.1rem; font-size: .85rem; }
+.plan-actions { margin-top: auto; padding-top: .4rem; }
+.button.small, button.small { padding: .35rem .7rem; font-size: .85rem; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.table.delivery td { vertical-align: top; }
+.heatmap-wrap { overflow-x: auto; }
+.heatmap { border-collapse: separate; border-spacing: 3px; font-size: .85rem; }
+.heatmap th { font-weight: 600; text-align: left; padding: .3rem .5rem; white-space: nowrap; }
+.heatmap thead th { vertical-align: bottom; } .heatmap thead th span { display: inline-block; max-width: 90px; white-space: normal; font-size: .78rem; color: var(--muted); }
+.heatmap td { min-width: 54px; text-align: center; padding: .45rem; border-radius: 6px; font-weight: 600; }
+.legend { display: flex; gap: .8rem; font-size: .8rem; color: var(--muted); margin-top: .5rem; flex-wrap: wrap; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: .3rem; vertical-align: -2px; }
+.comp-row { display: flex; align-items: center; gap: .5rem; } .comp-row .bar { flex: 1; }
+.focus-picker { display: flex; flex-wrap: wrap; gap: .4rem; margin: .3rem 0 .6rem; }
+.focus-picker button { padding: .35rem .7rem; font-size: .85rem; border-radius: 999px; }
+.focus-picker button.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.lang-switch { margin: .4rem 0; }
+.lang-switch select { padding: .35rem .5rem; font-size: .85rem; }
+.translating { font-size: .75rem; color: var(--muted); }
+.rubric-row .comp-select { width: 180px; flex: none; }

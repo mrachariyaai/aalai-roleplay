@@ -74,3 +74,46 @@ def test_full_roleplay_flow():
         assert gen.status_code == 200 and gen.json()["data"]["is_published"] is False
 
         assert c.delete(f"/api/v1/sessions/{sess}", headers=L).status_code == 200
+
+
+def test_scoring_v2_report_focus_and_comparison():
+    with TestClient(app) as c:
+        L = login(c, "kavya@aalai.local", "learner123")
+        sid = c.get("/api/v1/scenarios", headers=L).json()["data"][1]["id"]
+        assert c.post("/api/v1/sessions", headers=L, json={"scenario_id": sid, "consent_transcript": True, "focus": "nope"}).status_code == 400
+        scores = []
+        for attempt in range(2):
+            s = c.post("/api/v1/sessions", headers=L, json={"scenario_id": sid, "consent_transcript": True,
+                                                            "focus": "listening", "code_mix": True}).json()["data"]["session"]
+            assert s["focus"] == "listening" and s["code_mix"] is True
+            for msg in ["I'm so sorry, that sounds really frustrating.", "Can you share the order number?", "I will personally track it today."]:
+                c.post(f"/api/v1/sessions/{s['id']}/turn", headers=L, json={"text": msg})
+            rep = c.post(f"/api/v1/sessions/{s['id']}/end", headers=L).json()["data"]
+            ev = rep["evaluation"]
+            sc = ev["scoring"]
+            assert sc["version"] == 2 and set(sc["breakdown"]) == {"content", "delivery", "outcome"}
+            assert rep["overall_score"] == sc["overall"] == ev["overall_score"] and sc["level"]
+            assert ev["delivery"]["components"] and ev["competencies"] and ev["improvement_plan"]
+            assert all({"technique", "drill", "practice"} <= set(p) for p in ev["improvement_plan"])
+            scores.append(sc["overall"])
+        assert ev["comparison"]["previous_score"] == scores[0]
+        me = c.get("/api/v1/analytics/me", headers=L).json()["data"]
+        assert me["competencies"] and me["level"] and isinstance(me["development_plan"], list)
+        fw = c.get("/api/v1/analytics/framework", headers=L).json()["data"]
+        assert len(fw["competencies"]) == 8 and fw["weights"]["content"] == 0.6
+        M = login(c, "manager@aalai.local", "manager123")
+        team = c.get("/api/v1/analytics/team", headers=M).json()["data"]
+        assert team["heatmap"] and team["competency_gaps"]
+
+
+def test_ui_translation_and_language_setting():
+    with TestClient(app) as c:
+        L = login(c, "learner@aalai.local", "learner123")
+        assert c.patch("/api/v1/auth/me", headers=L, json={"preferred_language": "xx-IN"}).status_code == 400
+        assert c.patch("/api/v1/auth/me", headers=L, json={"preferred_language": "ta-IN"}).json()["data"]["preferred_language"] == "ta-IN"
+        r = c.post("/api/v1/i18n/translate", headers=L, json={"language": "ta-IN", "strings": ["Practice Library", "Practice Library"]})
+        assert r.json()["data"]["strings"] == {"Practice Library": "Practice Library"}  # demo mode: falls back to English
+        assert c.post("/api/v1/i18n/translate", headers=L, json={"language": "zz", "strings": ["x"]}).status_code == 400
+        assert c.post("/api/v1/i18n/translate", headers=L, json={"language": "hi-IN", "strings": ["x" * 500]}).status_code == 413
+        assert c.post("/api/v1/i18n/translate", json={"language": "hi-IN", "strings": ["x"]}).status_code == 401
+        c.patch("/api/v1/auth/me", headers=L, json={"preferred_language": "en-IN"})

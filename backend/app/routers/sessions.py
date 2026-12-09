@@ -14,7 +14,7 @@ from ..db import get_db
 from ..models import Assignment, Role, RoleplaySession, Scenario, Turn, User, utcnow
 from ..responses import ok
 from ..security import current_user
-from ..services import llm, sarvam
+from ..services import llm, sarvam, scoring
 from ..services.metrics import compute_metrics
 
 log = logging.getLogger("aalai.sessions")
@@ -28,6 +28,8 @@ class StartIn(BaseModel):
     consent_transcript: bool = False
     assignment_id: Optional[str] = None
     language: Optional[str] = None  # override scenario language (e.g. practise the same scenario in Tamil)
+    focus: Optional[str] = None  # competency key to practise (scoring.COMPETENCIES)
+    code_mix: bool = False  # learner will mix English with the scenario language (e.g. Hinglish)
 
 
 class TextTurnIn(BaseModel):
@@ -93,6 +95,7 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
         "language": rs.language, "persona_mood": rs.persona_mood, "hints_used": rs.hints_used,
         "started_at": rs.started_at.isoformat(), "ended_at": rs.ended_at.isoformat() if rs.ended_at else None,
         "overall_score": rs.overall_score, "assignment_id": rs.assignment_id,
+        "focus": rs.focus, "code_mix": rs.code_mix,
         "evaluation": json.loads(rs.evaluation_json) if rs.evaluation_json else None,
         "metrics": json.loads(rs.metrics_json) if rs.metrics_json else None,
     }
@@ -135,6 +138,49 @@ async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_t
     }
 
 
+async def _score(db: Session, rs: RoleplaySession, s: Scenario, evaluation: dict[str, Any],
+                 metrics: dict[str, Any], feedback_lang: str) -> dict[str, Any]:
+    """Composite score, competency profile, improvement plan and comparison with the previous attempt."""
+    pass_mark = scoring.DEFAULT_PASS_MARK
+    if rs.assignment_id and (a := db.get(Assignment, rs.assignment_id)):
+        pass_mark = a.min_score
+    delivery = scoring.score_delivery(metrics, s.category)
+    evaluation["scoring"] = scoring.composite(evaluation, delivery, metrics, pass_mark)
+    evaluation["delivery"] = delivery
+    evaluation["overall_score"] = evaluation["scoring"]["overall"]
+    evaluation["competencies"] = scoring.competency_scores(evaluation, delivery["score"])
+    evaluation["focus"] = rs.focus
+
+    library = db.exec(select(Scenario).where(Scenario.is_published == True)).all()  # noqa: E712
+    done = db.exec(select(RoleplaySession).where(RoleplaySession.user_id == rs.user_id,
+                                                 RoleplaySession.status == "COMPLETED")).all()
+    passed_ids = {r.scenario_id for r in done if (r.overall_score or 0) >= scoring.DEFAULT_PASS_MARK}
+    plan = scoring.improvement_plan(evaluation, delivery, s.id, library, passed_ids, rs.focus)
+    evaluation["improvement_plan"] = await _localize_plan(plan, feedback_lang)
+
+    prev = max((r for r in done if r.scenario_id == s.id and r.id != rs.id and r.evaluation_json),
+               key=lambda r: r.started_at, default=None)
+    evaluation["comparison"] = scoring.compare(evaluation, json.loads(prev.evaluation_json), prev.overall_score) if prev else None
+    return evaluation
+
+
+async def _localize_plan(plan: list[dict[str, Any]], language: str) -> list[dict[str, Any]]:
+    """Translate the static technique library parts of the plan into the learner's feedback language."""
+    if language.startswith("en") or not plan:
+        return plan
+    refs: list[tuple[dict, str]] = []
+    for item in plan:
+        refs += [(item, "label"), (item["technique"], "how"), (item, "drill")]
+        refs += [(t, "how") for t in item["more_techniques"]]
+    try:
+        out = await llm.translate_texts([d[k] for d, k in refs], language)
+    except Exception:  # noqa: BLE001  (never fail a report over translation)
+        return plan
+    for (d, k), v in zip(refs, out):
+        d[k] = v
+    return plan
+
+
 # ----------------------------------------------------------------------------- endpoints
 @router.post("")
 async def start_session(body: StartIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -154,8 +200,10 @@ async def start_session(body: StartIn, user: User = Depends(current_user), db: S
             a.status = "IN_PROGRESS"
             db.add(a)
     language = body.language or s.language
+    if body.focus and body.focus not in scoring.COMPETENCIES:
+        raise HTTPException(400, f"Unknown focus '{body.focus}'")
     rs = RoleplaySession(user_id=user.id, scenario_id=s.id, assignment_id=body.assignment_id,
-                         consent_transcript=True, language=language)
+                         consent_transcript=True, language=language, focus=body.focus, code_mix=body.code_mix)
     db.add(rs)
     db.commit()
     s = _scenario_for(db, rs)
@@ -199,7 +247,8 @@ async def audio_turn(session_id: str, audio: UploadFile = File(...), audio_ms: O
     if len(blob) > MAX_AUDIO_BYTES:
         raise HTTPException(413, "Audio clip too large; keep each turn under ~30 seconds")
     try:
-        stt = await sarvam.speech_to_text(blob, audio.filename or "turn.webm", audio.content_type or "audio/webm", rs.language)
+        stt = await sarvam.speech_to_text(blob, audio.filename or "turn.webm", audio.content_type or "audio/webm", rs.language,
+                                          mode="codemix" if rs.code_mix else "transcribe")
     except sarvam.VoiceUnavailable as e:
         raise HTTPException(503, {"code": "STT_UNAVAILABLE", "message": str(e)})
     text = stt["transcript"]
@@ -216,7 +265,8 @@ async def hint(session_id: str, user: User = Depends(current_user), db: Session 
     rs = _load_owned(db, session_id, user)
     _require_active(rs)
     s = _scenario_for(db, rs)
-    data = await llm.coach_hint(s, [(t.speaker, t.text) for t in _history(db, rs.id)])
+    focus = scoring.COMPETENCIES[rs.focus]["label"] if rs.focus in scoring.COMPETENCIES else None
+    data = await llm.coach_hint(s, [(t.speaker, t.text) for t in _history(db, rs.id)], focus, user.preferred_language)
     rs.hints_used += 1
     db.add(rs)
     db.commit()
@@ -236,10 +286,13 @@ async def end_session(session_id: str, user: User = Depends(current_user), db: S
         db.commit()
         ref = audit.emit(db, "SESSION_ABANDONED", actor=user.id, target=s.id, session_id=rs.id)
         return ok(session_out(rs, s, turns), audit_ref=ref, session_id=rs.id)
-    metrics = compute_metrics(turns)
+    metrics = compute_metrics(turns, rs.language)
     metrics["duration_seconds"] = int((utcnow() - rs.started_at.replace(tzinfo=utcnow().tzinfo)).total_seconds())
     metrics["hints_used"] = rs.hints_used
-    evaluation = await llm.evaluate(s, [(t.speaker, t.text) for t in turns], metrics)
+    feedback_lang = user.preferred_language or "en-IN"
+    evaluation = await llm.evaluate(s, [(t.speaker, t.text) for t in turns], metrics,
+                                    feedback_language=feedback_lang, focus=rs.focus)
+    evaluation = await _score(db, rs, s, evaluation, metrics, feedback_lang)
     rs.status, rs.ended_at = "COMPLETED", utcnow()
     rs.overall_score = evaluation["overall_score"]
     rs.evaluation_json = json.dumps(evaluation, ensure_ascii=False)

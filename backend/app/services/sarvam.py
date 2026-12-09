@@ -20,7 +20,8 @@ _HEADERS = lambda: {"api-subscription-key": settings.sarvam_api_key}  # noqa: E7
 _TTS_CHUNK = 450  # keep each request well under the per-request character limit
 
 
-async def speech_to_text(audio: bytes, filename: str, content_type: str, language: Optional[str]) -> dict[str, str]:
+async def speech_to_text(audio: bytes, filename: str, content_type: str, language: Optional[str],
+                         mode: str = "transcribe") -> dict[str, str]:
     """Transcribe a learner's audio clip. Returns {"transcript", "language_code"}.
 
     `language` may be a BCP-47 code like "hi-IN" or "unknown" for auto-detection.
@@ -30,7 +31,7 @@ async def speech_to_text(audio: bytes, filename: str, content_type: str, languag
         raise VoiceUnavailable("SARVAM_API_KEY is not configured")
     data = {"model": settings.sarvam_stt_model, "language_code": language or "unknown"}
     if settings.sarvam_stt_model.startswith("saaras"):
-        data["mode"] = "transcribe"
+        data["mode"] = mode  # "codemix" keeps English words in Latin script for Hinglish etc.
     files = {"file": (filename or "audio.webm", audio, content_type or "audio/webm")}
     async with httpx.AsyncClient(timeout=60) as client:
         r = await client.post(f"{settings.sarvam_base_url}/speech-to-text", headers=_HEADERS(), data=data, files=files)

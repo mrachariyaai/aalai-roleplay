@@ -89,6 +89,8 @@ class RoleplaySession(SQLModel, table=True):
     consent_transcript: bool = False
     persona_mood: str = "neutral"
     hints_used: int = 0
+    focus: Optional[str] = None  # competency the learner chose to practise this attempt
+    code_mix: bool = False  # learner speaks code-mixed (e.g. Hinglish) -> codemix transcription
     started_at: datetime = Field(default_factory=utcnow)
     ended_at: Optional[datetime] = None
     overall_score: Optional[float] = None
@@ -132,4 +134,14 @@ class AuditEvent(SQLModel, table=True):
     session_id: Optional[str] = None
     outcome: str = "SUCCESS"
     detail: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Translation(SQLModel, table=True):
+    """Persistent cache of machine-translated UI strings (source text hash + language)."""
+
+    id: str = Field(primary_key=True)  # f"{language}:{sha1(source)}"
+    language: str = Field(index=True)
+    source: str
+    text: str
     created_at: datetime = Field(default_factory=utcnow)

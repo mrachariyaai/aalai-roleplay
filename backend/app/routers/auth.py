@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import audit
+from ..config import LANGUAGES
 from ..db import get_db
 from ..models import Role, User
 from ..responses import ok
@@ -81,6 +82,8 @@ def update_me(body: UserUpdateIn, user: User = Depends(current_user), db: Sessio
     if body.name:
         user.name = body.name
     if body.preferred_language:
+        if body.preferred_language not in LANGUAGES:
+            raise HTTPException(400, f"Unsupported language '{body.preferred_language}'")
         user.preferred_language = body.preferred_language
     db.add(user)
     db.commit()

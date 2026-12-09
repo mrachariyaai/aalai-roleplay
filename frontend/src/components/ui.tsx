@@ -1,3 +1,4 @@
+import { useT } from "../i18n";
 import { ReactNode } from "react";
 
 export const scoreColor = (s: number | null | undefined) =>
@@ -57,3 +58,41 @@ export const Loading = () => <div className="loading">Loading…</div>;
 export const MOOD_EMOJI: Record<string, string> = {
   hostile: "😠", frustrated: "😤", skeptical: "🤨", neutral: "😐", curious: "🤔", interested: "🙂", convinced: "😄",
 };
+
+const LEVEL_TONE: Record<string, string> = { Expert: "good", Advanced: "good", Proficient: "medium", Developing: "hard", Beginner: "hard" };
+export function LevelBadge({ level }: { level: string | null | undefined }) {
+  const t = useT();
+  if (!level) return null;
+  return <span className={`badge level ${LEVEL_TONE[level] ?? ""}`}>🏅 {t(level)}</span>;
+}
+
+export function Delta({ value }: { value: number | null | undefined }) {
+  if (value == null) return null;
+  const v = Math.round(value * 10) / 10;
+  const cls = v > 0 ? "up" : v < 0 ? "down" : "flat";
+  return <span className={`delta ${cls}`}>{v > 0 ? "▲" : v < 0 ? "▼" : "•"} {Math.abs(v)}</span>;
+}
+
+export function Heatmap({ rows, columns }: {
+  rows: { id: string; name: string; values: Record<string, number | null> }[]; columns: { key: string; label: string }[];
+}) {
+  const t = useT();
+  if (!rows.length) return <p className="muted">{t("No completed sessions yet.")}</p>;
+  return (
+    <div className="heatmap-wrap">
+      <table className="heatmap">
+        <thead><tr><th />{columns.map((c) => <th key={c.key}><span>{c.label}</span></th>)}</tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.id}><th>{r.name}</th>{columns.map((c) => {
+            const v = r.values[c.key];
+            return <td key={c.key} style={{ background: heat(v) }} title={`${r.name} · ${c.label}: ${v ?? "–"}`}>{v == null ? "" : Math.round(v)}</td>;
+          })}</tr>))}</tbody>
+      </table>
+    </div>
+  );
+}
+const heat = (v: number | null | undefined) =>
+  v == null ? "transparent" : v >= 75 ? "var(--good-bg)" : v >= 60 ? "var(--ok-bg)" : v >= 40 ? "var(--warn-bg)" : "var(--bad-bg)";
+
+/** Strip quote marks the model sometimes wraps evidence in, so the UI can add its own. */
+export const unq = (s: string) => s.trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "");

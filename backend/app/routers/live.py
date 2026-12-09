@@ -58,7 +58,7 @@ async def live(ws: WebSocket, session_id: str, token: str = Query(...)):
         async with lock:
             await ws.send_json(msg)
 
-    stt = sarvam_stream.make_stt(rs.language)
+    stt = sarvam_stream.make_stt(rs.language, "codemix" if rs.code_mix else "transcribe")
     try:
         await stt.connect()
     except Exception as e:  # noqa: BLE001

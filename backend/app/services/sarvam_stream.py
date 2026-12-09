@@ -74,8 +74,8 @@ async def _connect(url: str):
 class SarvamSTTStream:
     """Continuous speech recognition with voice-activity events."""
 
-    def __init__(self, language: str):
-        self.language = language
+    def __init__(self, language: str, mode: str = "transcribe"):
+        self.language, self.mode = language, mode
         self._ws = None
 
     async def connect(self) -> None:
@@ -90,7 +90,7 @@ class SarvamSTTStream:
             "flush_signal": "true",
         }
         if settings.sarvam_stt_model.startswith("saaras"):
-            params["mode"] = "transcribe"
+            params["mode"] = self.mode
         self._ws = await _connect(f"{settings.sarvam_ws_url}/speech-to-text/ws?{urllib.parse.urlencode(params)}")
 
     async def send_pcm(self, pcm: bytes) -> None:
@@ -185,9 +185,9 @@ class SarvamTTSStream:
 
 
 # Factories (tests replace these with fakes).
-def make_stt(language: str) -> SarvamSTTStream:
-    """Create a speech-to-text stream."""
-    return SarvamSTTStream(language)
+def make_stt(language: str, mode: str = "transcribe") -> SarvamSTTStream:
+    """Create a speech-to-text stream ("codemix" mode for Hinglish-style speech)."""
+    return SarvamSTTStream(language, mode)
 
 
 def make_tts(language: str, speaker: Optional[str], pace: float) -> SarvamTTSStream:

@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, SessionData } from "../api";
+import { api, Comparison, PlanItem, SessionData } from "../api";
 import { useApp } from "../context";
-import { Badge, Bar, Card, Loading, ScoreRing, Stat, MOOD_EMOJI } from "../components/ui";
+import { useT } from "../i18n";
+import { Badge, Bar, Card, Delta, LevelBadge, Loading, ScoreRing, Stat, MOOD_EMOJI, unq } from "../components/ui";
 
 const OUTCOME: Record<string, [string, string]> = {
   achieved: ["Objective achieved", "good"], partially_achieved: ["Partially achieved", "medium"], not_achieved: ["Not achieved", "hard"],
 };
+const PART_LABEL: Record<string, string> = { content: "Conversation skills", delivery: "Delivery", outcome: "Outcome" };
 
 export default function Report() {
   const { id } = useParams();
   const { user } = useApp();
+  const t = useT();
   const nav = useNavigate();
   const [s, setS] = useState<SessionData | null>(null);
   useEffect(() => { api.get<SessionData>(`/sessions/${id}`).then(setS); }, [id]);
@@ -19,12 +22,14 @@ export default function Report() {
   const mine = s.learner?.id === user?.id;
 
   if (!e || !m) return (
-    <Card><h2>{sc.title}</h2><p>This session was {s.status.toLowerCase()} without an evaluation.</p><Link to={`/scenario/${sc.id}`} className="button primary">Try again</Link></Card>
+    <Card><h2>{sc.title}</h2><p>{t("This session ended without an evaluation.")}</p><Link to={`/scenario/${sc.id}`} className="button primary">{t("Try again")}</Link></Card>
   );
   const [outLabel, outTone] = OUTCOME[e.outcome] ?? [e.outcome, ""];
+  const scoring = e.scoring;
+  const plan = e.improvement_plan ?? [];
 
   const del = async () => {
-    if (!confirm("Delete this session's transcript and report permanently?")) return;
+    if (!confirm(t("Delete this session's transcript and report permanently?"))) return;
     await api.del(`/sessions/${id}`); nav("/history");
   };
 
@@ -32,72 +37,163 @@ export default function Report() {
     <div className="report">
       <header className="page-head">
         <div>
-          <small className="muted">{mine ? "Your feedback report" : `Report for ${s.learner?.name}`} · {new Date(s.started_at).toLocaleString()}</small>
+          <small className="muted">{mine ? t("Your feedback report") : t("Report for {name}", { name: s.learner?.name })} · {new Date(s.started_at).toLocaleString()}</small>
           <h1>{sc.title}</h1>
-          <div className="row gap"><Badge tone={outTone}>{outLabel}</Badge><Badge tone={sc.difficulty}>{sc.difficulty}</Badge></div>
+          <div className="row gap wrap">
+            <Badge tone={outTone}>{t(outLabel)}</Badge><Badge tone={sc.difficulty}>{t(sc.difficulty)}</Badge>
+            {scoring && <LevelBadge level={scoring.level} />}
+            {scoring && <Badge tone={scoring.passed ? "good" : "hard"}>{scoring.passed ? t("Passed") : t("Not yet passed")} · {t("pass mark {n}", { n: scoring.pass_mark })}</Badge>}
+            {s.focus && <Badge tone="lang">🎯 {t("Focus")}: {plan.find((p) => p.competency === s.focus)?.label ?? s.focus}</Badge>}
+          </div>
         </div>
-        {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}`}>↻ Practise again</Link><button className="ghost" onClick={del}>Delete</button></div>}
+        {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}${plan[0] ? `?focus=${plan[0].competency}` : ""}`}>↻ {t("Practise again")}</Link><button className="ghost" onClick={del}>{t("Delete")}</button></div>}
       </header>
 
       <div className="report-top">
-        <Card className="center"><ScoreRing score={e.overall_score} size={160} label="Overall" /></Card>
-        <Card className="grow"><h3>Summary</h3><p>{e.summary}</p>{e.next_practice && <p className="muted"><b>Next:</b> {e.next_practice}</p>}</Card>
+        <Card className="center">
+          <ScoreRing score={scoring?.overall ?? e.overall_score} size={160} label={t("Overall")} />
+          {e.comparison && <CompareLine c={e.comparison} />}
+        </Card>
+        <Card className="grow">
+          <h3>{t("Summary")}</h3><p>{e.summary}</p>
+          {scoring && (
+            <div className="breakdown">
+              {(["content", "delivery", "outcome"] as const).map((k) => (
+                <div key={k} className="breakdown-item">
+                  <Bar label={`${t(PART_LABEL[k])} · ${Math.round(scoring.weights[k] * 100)}%`} value={scoring.breakdown[k]} max={100} suffix="" />
+                  {e.comparison?.breakdown_delta?.[k] != null && <Delta value={e.comparison.breakdown_delta[k]} />}
+                </div>
+              ))}
+              {scoring.adjustments.map((a, i) => <p key={i} className="adjustment">{a.points > 0 ? "+" : ""}{a.points} · {t(a.reason)}</p>)}
+            </div>
+          )}
+        </Card>
       </div>
 
-      <div className="stats-row">
-        <Stat label="Your talk ratio" value={`${m.talk_ratio}%`} />
-        <Stat label="Questions asked" value={m.questions_asked} />
-        <Stat label="Filler words" value={m.filler_count} />
-        <Stat label="Words / min" value={m.words_per_minute ?? "–"} />
-        <Stat label="Duration" value={`${Math.round(m.duration_seconds / 60)}m ${m.duration_seconds % 60}s`} />
-        <Stat label="Hints used" value={m.hints_used} />
-      </div>
+      {plan.length > 0 && (
+        <section>
+          <h2 className="section-title">🚀 {t("Your improvement plan")}</h2>
+          <div className="plan-grid">{plan.map((p, i) => <PlanCard key={p.competency} p={p} rank={i + 1} scenarioId={sc.id} mine={mine} />)}</div>
+        </section>
+      )}
 
       <div className="two-col">
         <Card>
-          <h3>Skill scorecard</h3>
-          {e.criteria.map((c) => (
-            <div key={c.name} className="criterion">
-              <Bar label={`${c.name} (×${c.weight})`} value={c.score} />
-              {c.evidence && <blockquote>“{c.evidence}”</blockquote>}
-              {c.feedback && <p className="muted">{c.feedback}</p>}
-            </div>
-          ))}
+          <h3>{t("Skill scorecard")}</h3>
+          {e.criteria.map((c) => {
+            const d = e.comparison?.criteria_delta.find((x) => x.name === c.name);
+            return (
+              <div key={c.name} className="criterion">
+                <div className="row gap"><div className="grow"><Bar label={`${c.name} (×${c.weight})`} value={c.score} /></div>{d && <Delta value={d.delta} />}</div>
+                {c.evidence && <blockquote>“{unq(c.evidence)}”</blockquote>}
+                {c.feedback && <p className="muted">{c.feedback}</p>}
+              </div>
+            );
+          })}
         </Card>
         <div className="stack">
-          <Card><h3>✅ Strengths</h3><ul>{e.strengths.map((x, i) => <li key={i}>{x}</li>)}</ul></Card>
-          <Card><h3>🎯 Improve</h3><ul>{e.improvements.map((x, i) => <li key={i}>{x}</li>)}</ul></Card>
+          {e.delivery ? (
+            <Card>
+              <h3>{t("Delivery")} <small className="muted">{Math.round(e.delivery.score)}/100</small></h3>
+              <table className="table compact delivery">
+                <thead><tr><th>{t("Measure")}</th><th>{t("You")}</th><th>{t("Target")}</th><th /></tr></thead>
+                <tbody>{e.delivery.components.map((c) => (
+                  <tr key={c.key} title={c.tip}>
+                    <td>{t(c.name)}{c.score < 7 && <><br /><small className="muted">{t(c.tip)}</small></>}</td>
+                    <td><b>{c.value}</b></td><td className="muted">{c.target}</td>
+                    <td><span className={`dot ${c.score >= 8 ? "good" : c.score >= 5 ? "warn" : "bad"}`} /></td>
+                  </tr>))}</tbody>
+              </table>
+            </Card>
+          ) : (
+            <div className="stats-row">
+              <Stat label={t("Your talk ratio")} value={`${m.talk_ratio}%`} />
+              <Stat label={t("Questions asked")} value={m.questions_asked} />
+              <Stat label={t("Filler words")} value={m.filler_count} />
+            </div>
+          )}
+          <Card><h3>✅ {t("Strengths")}</h3><ul>{e.strengths.map((x, i) => <li key={i}>{x}</li>)}</ul></Card>
+          <Card><h3>🎯 {t("Improve")}</h3><ul>{e.improvements.map((x, i) => <li key={i}>{x}</li>)}</ul></Card>
           {Object.keys(m.filler_words).length > 0 && (
-            <Card><h3>Filler words</h3><div className="row gap wrap">{Object.entries(m.filler_words).map(([k, v]) => <Badge key={k}>{k} × {v}</Badge>)}</div></Card>
+            <Card><h3>{t("Filler words")}</h3><div className="row gap wrap">{Object.entries(m.filler_words).map(([k, v]) => <Badge key={k}>{k} × {v}</Badge>)}</div></Card>
           )}
         </div>
       </div>
 
+      <div className="stats-row">
+        <Stat label={t("Words / min")} value={m.words_per_minute ?? "–"} />
+        <Stat label={t("Duration")} value={`${Math.floor(m.duration_seconds / 60)}m ${Math.round(m.duration_seconds % 60)}s`} />
+        <Stat label={t("Your turns")} value={m.learner_turns} />
+        <Stat label={t("Hints used")} value={m.hints_used} />
+        {m.interruptions != null && <Stat label={t("Interruptions")} value={m.interruptions} />}
+      </div>
+
       {e.better_responses.length > 0 && (
         <Card>
-          <h3>✍️ Stronger ways to say it</h3>
+          <h3>✍️ {t("Stronger ways to say it")}</h3>
           {e.better_responses.map((b, i) => (
             <div key={i} className="rewrite">
-              <div><small>You said</small><p className="said">“{b.original}”</p></div>
-              <div><small>Try instead</small><p className="better">“{b.suggested}”</p>{b.why && <small className="muted">{b.why}</small>}</div>
+              <div><small>{t("You said")}</small><p className="said">“{unq(b.original)}”</p></div>
+              <div><small>{t("Try instead")}</small><p className="better">“{unq(b.suggested)}”</p>{b.why && <small className="muted">{b.why}</small>}</div>
             </div>
           ))}
         </Card>
       )}
 
       <Card>
-        <h3>Transcript</h3>
-        {(s.turns ?? []).map((t, i) => {
+        <h3>{t("Transcript")}</h3>
+        {(s.turns ?? []).map((tn, i) => {
           const km = e.key_moments.find((k) => k.turn === i);
           return (
-            <div key={t.id} className={`bubble ${t.speaker} ${km ? `km ${km.type}` : ""}`}>
-              <small>{t.speaker === "persona" ? sc.persona_name : (mine ? "You" : s.learner?.name)}{t.mood ? ` · ${MOOD_EMOJI[t.mood] ?? ""} ${t.mood}` : ""}</small>
-              <p>{t.text}</p>
+            <div key={tn.id} className={`bubble ${tn.speaker} ${km ? `km ${km.type}` : ""}`}>
+              <small>{tn.speaker === "persona" ? sc.persona_name : (mine ? t("You") : s.learner?.name)}{tn.mood ? ` · ${MOOD_EMOJI[tn.mood] ?? ""} ${t(tn.mood)}` : ""}</small>
+              <p>{tn.text}</p>
               {km && <div className="km-note">{km.type === "positive" ? "👍" : "⚠️"} {km.comment}</div>}
             </div>
           );
         })}
       </Card>
     </div>
+  );
+}
+
+function CompareLine({ c }: { c: Comparison }) {
+  const t = useT();
+  if (c.previous_score == null || c.overall_delta == null) return null;
+  return <p className="compare">{t("Last attempt")}: <b>{Math.round(c.previous_score)}</b> <Delta value={c.overall_delta} /></p>;
+}
+
+function PlanCard({ p, rank, scenarioId, mine }: { p: PlanItem; rank: number; scenarioId: string; mine: boolean }) {
+  const t = useT();
+  return (
+    <Card className={`plan-card ${p.is_focus ? "focus" : ""}`}>
+      <div className="plan-head">
+        <span className="rank">{rank}</span>
+        <div className="grow"><h3>{p.label}</h3>{p.score != null && <small className="muted">{t("Current")}: {Math.round(p.score)}/100</small>}</div>
+        {p.is_focus && <Badge tone="lang">🎯 {t("Your focus")}</Badge>}
+      </div>
+      {p.what_happened && <p>{p.what_happened}</p>}
+      {p.evidence && <blockquote>“{unq(p.evidence)}”</blockquote>}
+      {p.personal_tip && <div className="tip"><b>{t("Next time")}:</b> {p.personal_tip}</div>}
+      {p.example_phrase && <div className="phrase">💬 “{unq(p.example_phrase)}”</div>}
+      <div className="technique"><b>📘 {p.technique.name}</b><p>{p.technique.how}</p></div>
+      {p.more_techniques.length > 0 && (
+        <details><summary>{t("More techniques")}</summary>
+          {p.more_techniques.map((x) => <p key={x.name}><b>{x.name}</b> — {x.how}</p>)}
+        </details>
+      )}
+      {p.delivery_issues.length > 0 && (
+        <ul className="issues">{p.delivery_issues.map((d) => <li key={d.name}><b>{t(d.name)}</b>: {d.value} ({t("target")} {d.target}) — {t(d.tip)}</li>)}</ul>
+      )}
+      <div className="drill"><b>🏋️ {t("Drill")}:</b> {p.drill}</div>
+      {mine && (
+        <div className="row gap wrap plan-actions">
+          <Link className="button primary small" to={`/scenario/${p.practice.retry_scenario_id || scenarioId}?focus=${p.competency}`}>↻ {t("Retry with this focus")}</Link>
+          {p.practice.recommended.map((r) => (
+            <Link key={r.id} className="button ghost small" to={`/scenario/${r.id}?focus=${p.competency}`}>{r.title} · {t(r.difficulty)}</Link>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }

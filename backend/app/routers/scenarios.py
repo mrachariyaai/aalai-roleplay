@@ -34,6 +34,7 @@ CATEGORIES = {
 class RubricItem(BaseModel):
     name: str
     description: str = ""
+    competency: Optional[str] = None  # key of scoring.COMPETENCIES (auto-mapped when empty)
     weight: float = Field(default=1, ge=0.1, le=10)
 
 

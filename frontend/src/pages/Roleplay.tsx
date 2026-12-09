@@ -4,6 +4,7 @@ import { api, ApiError, SessionData, Turn, TurnResult } from "../api";
 import { browserRecognizer, Recorder, speak, stopSpeaking } from "../audio";
 import { LiveMsg, LiveVoice } from "../live";
 import { useApp } from "../context";
+import { useT } from "../i18n";
 import { Loading, MOOD_EMOJI } from "../components/ui";
 
 type Phase = "idle" | "recording" | "thinking" | "speaking" | "evaluating" | "listening" | "user";
@@ -11,6 +12,7 @@ type Mode = "live" | "ptt";
 type UITurn = Turn & { streaming?: boolean; interrupted?: boolean };
 
 export default function Roleplay() {
+  const tr = useT();
   const { id } = useParams();
   const nav = useNavigate();
   const { meta } = useApp();
@@ -137,7 +139,7 @@ export default function Roleplay() {
       setPhase("listening");
     } catch (e) {
       lv.close();
-      setErr((e as Error).message || "Microphone permission denied.");
+      setErr((e as Error).message || tr("Microphone permission denied."));
     }
   };
 
@@ -152,7 +154,7 @@ export default function Roleplay() {
   const timeLeft = sc.duration_minutes * 60 - elapsed;
 
   const handleResult = async (r: TurnResult) => {
-    if (r.no_speech || !r.reply) { setErr("We didn't catch that — please try again, a little closer to the mic."); setPhase("idle"); return; }
+    if (r.no_speech || !r.reply) { setErr(tr("We didn't catch that — please try again, a little closer to the mic.")); setPhase("idle"); return; }
     setTurns((ts) => [...ts, { id: Date.now(), speaker: "learner", text: r.learner_text }, { id: Date.now() + 1, speaker: "persona", text: r.reply!, mood: r.mood }]);
     setMood(r.mood ?? "neutral");
     setHint(null);
@@ -183,11 +185,11 @@ export default function Roleplay() {
         if (voiceMode === "sarvam") { rec.current = new Recorder(); await rec.current.start(); }
         else {
           browserSR.current = browserRecognizer(sess.language);
-          if (!browserSR.current) { setErr("Voice input needs Sarvam STT configured on the server, or a Chromium-based browser. Type your reply instead."); return; }
+          if (!browserSR.current) { setErr(tr("Voice input needs Sarvam STT configured on the server, or a Chromium-based browser. Type your reply instead.")); return; }
           browserSR.current.start();
         }
         setPhase("recording");
-      } catch { setErr("Microphone permission denied."); }
+      } catch { setErr(tr("Microphone permission denied.")); }
       return;
     }
     setPhase("thinking");
@@ -198,10 +200,10 @@ export default function Roleplay() {
       fd.append("audio", blob, `turn.${ext}`);
       fd.append("audio_ms", String(ms));
       try { await handleResult(await api.post<TurnResult>(`/sessions/${id}/turn/audio`, fd)); }
-      catch (e) { setErr(e instanceof ApiError ? e.message : "Voice turn failed"); setPhase("idle"); }
+      catch (e) { setErr(e instanceof ApiError ? e.message : tr("Voice turn failed")); setPhase("idle"); }
     } else if (browserSR.current) {
       const said = await browserSR.current.stop();
-      if (!said) { setErr("We didn't catch that — try again."); setPhase("idle"); return; }
+      if (!said) { setErr(tr("We didn't catch that — try again.")); setPhase("idle"); return; }
       await sendText(said);
     }
   };
@@ -223,13 +225,13 @@ export default function Roleplay() {
   const busy = phase === "thinking" && mode === "ptt";
 
   if (phase === "evaluating") return (
-    <div className="evaluating"><div className="spinner" /><h2>Analysing your conversation…</h2><p className="muted">Scoring against the rubric and preparing personalised coaching.</p></div>
+    <div className="evaluating"><div className="spinner" /><h2>{tr("Analysing your conversation…")}</h2><p className="muted">{tr("Scoring against the rubric and preparing personalised coaching.")}</p></div>
   );
 
   const phaseLabel: Record<Phase, string> = {
-    idle: over ? "Conversation ended" : "Your turn", recording: "Listening to you…", thinking: "Thinking…",
-    speaking: mode === "live" ? "Speaking… (just talk to interrupt)" : "Speaking…", evaluating: "", listening: over ? "Conversation ended" : "Listening — go ahead",
-    user: "You're speaking…",
+    idle: over ? tr("Conversation ended") : tr("Your turn"), recording: tr("Listening to you…"), thinking: tr("Thinking…"),
+    speaking: mode === "live" ? tr("Speaking… (just talk to interrupt)") : tr("Speaking…"), evaluating: "", listening: over ? tr("Conversation ended") : tr("Listening — go ahead"),
+    user: tr("You're speaking…"),
   };
 
   return (
@@ -241,8 +243,8 @@ export default function Roleplay() {
         </div>
         <div className="mode-switch" role="tablist">
           <button className={mode === "live" ? "active" : ""} disabled={!liveAvailable} onClick={() => switchMode("live")}
-            title={liveAvailable ? "Hands-free streaming voice — interrupt any time" : "Needs SARVAM_API_KEY on the server"}>🎧 Live (hands-free)</button>
-          <button className={mode === "ptt" ? "active" : ""} onClick={() => switchMode("ptt")}>🎙️ Push-to-talk</button>
+            title={liveAvailable ? tr("Hands-free streaming voice — interrupt any time") : tr("Needs SARVAM_API_KEY on the server")}>🎧 {tr("Live (hands-free)")}</button>
+          <button className={mode === "ptt" ? "active" : ""} onClick={() => switchMode("ptt")}>🎙️ {tr("Push-to-talk")}</button>
         </div>
         <div className={`persona-stage ${phase}`}>
           <div className="avatar xl" style={{ ["--pulse" as string]: phase === "speaking" ? 1 : 0 }}>{sc.persona_name.charAt(0)}</div>
@@ -256,48 +258,48 @@ export default function Roleplay() {
         {mode === "live" ? (
           <div className="controls">
             {!liveOn ? (
-              <button className="mic" onClick={startLive} disabled={over} aria-label="Start live conversation">🎧</button>
+              <button className="mic" onClick={startLive} disabled={over} aria-label={tr("Start live conversation")}>🎧</button>
             ) : (
               <button className={`mic live ${phase === "user" ? "rec" : ""}`} onClick={() => { const m = !muted; setMuted(m); live.current?.setMuted(m); }}
-                style={{ boxShadow: !muted ? `0 0 0 ${4 + level * 26}px rgba(91,75,255,.22)` : undefined }} aria-label={muted ? "Unmute" : "Mute"}>
+                style={{ boxShadow: !muted ? `0 0 0 ${4 + level * 26}px rgba(91,75,255,.22)` : undefined }} aria-label={muted ? tr("Unmute") : tr("Mute")}>
                 {muted ? "🔇" : "🎙️"}
               </button>
             )}
             <div className="control-side">
-              {liveOn && phase === "speaking" && <button className="ghost" onClick={() => live.current?.interrupt()}>✋ Interrupt</button>}
-              <button className="ghost" onClick={getHint} disabled={over}>💡 Coach hint</button>
-              <button className="danger" onClick={finish} disabled={learnerTurns === 0}>End & get feedback</button>
+              {liveOn && phase === "speaking" && <button className="ghost" onClick={() => live.current?.interrupt()}>✋ {tr("Interrupt")}</button>}
+              <button className="ghost" onClick={getHint} disabled={over}>💡 {tr("Coach hint")}</button>
+              <button className="danger" onClick={finish} disabled={learnerTurns === 0}>{tr("End & get feedback")}</button>
             </div>
           </div>
         ) : (
           <div className="controls">
             <button className={`mic ${phase === "recording" ? "rec" : ""}`} onClick={toggleMic} disabled={busy || over}
               style={{ boxShadow: phase === "recording" ? `0 0 0 ${6 + level * 24}px rgba(239,68,68,.25)` : undefined }}
-              aria-label={phase === "recording" ? "Stop and send" : "Start speaking"}>
+              aria-label={phase === "recording" ? tr("Stop and send") : tr("Start speaking")}>
               {phase === "recording" ? "■" : "🎙️"}
             </button>
             <div className="control-side">
-              <button className="ghost" onClick={getHint} disabled={phase !== "idle" || over}>💡 Coach hint</button>
-              <button className="danger" onClick={finish} disabled={busy || learnerTurns === 0}>End & get feedback</button>
+              <button className="ghost" onClick={getHint} disabled={phase !== "idle" || over}>💡 {tr("Coach hint")}</button>
+              <button className="danger" onClick={finish} disabled={busy || learnerTurns === 0}>{tr("End & get feedback")}</button>
             </div>
           </div>
         )}
-        {mode === "live" && !liveOn && !over && <p className="muted center-text">Tap 🎧 to start. Talk naturally — the persona answers when you pause, and you can interrupt it any time. Headphones recommended.</p>}
+        {mode === "live" && !liveOn && !over && <p className="muted center-text">{tr("Tap 🎧 to start. Talk naturally — the persona answers when you pause, and you can interrupt it any time. Headphones recommended.")}</p>}
 
         <form className="text-input" onSubmit={onSubmit}>
-          <input placeholder="…or type your reply" value={text} onChange={(e) => setText(e.target.value)} disabled={busy || phase === "recording" || over || (mode === "live" && !liveOn)} />
-          <button className="primary" disabled={!text.trim() || busy || over || (mode === "live" && !liveOn)}>Send</button>
+          <input placeholder={tr("…or type your reply")} value={text} onChange={(e) => setText(e.target.value)} disabled={busy || phase === "recording" || over || (mode === "live" && !liveOn)} />
+          <button className="primary" disabled={!text.trim() || busy || over || (mode === "live" && !liveOn)}>{tr("Send")}</button>
         </form>
         {err && <div className="error">{err}</div>}
-        {over && <div className="banner">The conversation has concluded. <button className="primary" onClick={finish}>Get my feedback →</button></div>}
-        {hint && <div className="hint"><b>💡 {hint.tip}</b><p>Try: <i>“{hint.example}”</i></p></div>}
+        {over && <div className="banner">{tr("The conversation has concluded.")} <button className="primary" onClick={finish}>{tr("Get my feedback →")}</button></div>}
+        {hint && <div className="hint"><b>💡 {hint.tip}</b><p>{tr("Try:")} <i>“{hint.example}”</i></p></div>}
       </section>
       <section className="transcript">
-        <h3>Live transcript</h3>
-        <div className="objective"><small>Objective</small><p>{sc.learner_objective}</p></div>
+        <h3>{tr("Live transcript")}</h3>
+        <div className="objective"><small>{tr("Objective")}</small><p>{sc.learner_objective}</p></div>
         {turns.map((t, i) => (
           <div key={`${t.id}-${i}`} className={`bubble ${t.speaker} ${t.interrupted ? "cut" : ""}`}>
-            <small>{t.speaker === "persona" ? sc.persona_name : "You"}{t.mood && t.speaker === "persona" ? ` · ${MOOD_EMOJI[t.mood] ?? ""}` : ""}{t.interrupted ? " · interrupted" : ""}</small>
+            <small>{t.speaker === "persona" ? sc.persona_name : tr("You")}{t.mood && t.speaker === "persona" ? ` · ${MOOD_EMOJI[t.mood] ?? ""}` : ""}{t.interrupted ? ` · ${tr("interrupted")}` : ""}</small>
             <p>{t.text}{t.streaming && <span className="caret">▍</span>}</p>
           </div>
         ))}

@@ -1,7 +1,7 @@
 // Thin typed client for the AALAI Roleplay API (unwraps the {status,data} envelope).
 export type Role = "learner" | "manager" | "admin";
 export interface User { id: string; email: string; name: string; role: Role; team: string; preferred_language: string }
-export interface RubricItem { name: string; description: string; weight: number }
+export interface RubricItem { name: string; description: string; weight: number; competency?: string | null }
 export interface Scenario {
   id: string; title: string; category: string; category_label: string; difficulty: "easy" | "medium" | "hard";
   language: string; language_label: string; description: string; learner_role: string; learner_objective: string;
@@ -11,21 +11,49 @@ export interface Scenario {
   stats?: { attempts: number; best_score: number | null };
 }
 export interface Turn { id: number; speaker: "learner" | "persona"; text: string; mood?: string | null; audio_ms?: number | null }
-export interface Criterion { name: string; weight: number; score: number; evidence: string; feedback: string }
+export interface Criterion { name: string; weight: number; score: number; evidence: string; feedback: string; competency?: string }
+export interface Technique { name: string; how: string }
+export interface DeliveryComponent { key: string; name: string; value: string | number; target: string; score: number; tip: string }
+export interface Scoring {
+  version: number; overall: number; level: string; passed: boolean; pass_mark: number;
+  weights: Record<string, number>; breakdown: { content: number; delivery: number; outcome: number };
+  outcome: string; adjustments: { reason: string; points: number }[];
+}
+export interface PlanItem {
+  competency: string; label: string; priority: number; score: number | null; is_focus: boolean;
+  what_happened: string; evidence: string; personal_tip: string; example_phrase: string;
+  technique: Technique; more_techniques: Technique[]; drill: string;
+  delivery_issues: { name: string; value: string | number; target: string; tip: string }[];
+  practice: { retry_scenario_id: string; recommended: { id: string; title: string; difficulty: string }[] };
+}
+export interface Comparison {
+  previous_score: number | null; overall_delta: number | null;
+  breakdown_delta: Record<string, number | null>; criteria_delta: { name: string; delta: number }[];
+}
+export interface CompetencyStat { label: string; score: number | null; level: string; sessions: number; trend: number | null }
+export interface Framework {
+  weights: Record<string, number>; levels: { min: number; name: string }[]; outcome_points: Record<string, number>;
+  pass_mark: number; hint_penalty: number; talk_ratio_targets: Record<string, [number, number]>;
+  competencies: Record<string, { label: string; description: string; techniques: Technique[]; drill: string }>;
+}
 export interface Evaluation {
   criteria: Criterion[]; overall_score: number; outcome: string; summary: string; strengths: string[];
   improvements: string[]; key_moments: { turn: number; type: string; quote: string; comment: string }[];
   better_responses: { original: string; suggested: string; why?: string }[]; next_practice: string;
+  // scoring v2 (absent on older reports)
+  scoring?: Scoring; delivery?: { score: number; components: DeliveryComponent[] };
+  competencies?: Record<string, number>; improvement_plan?: PlanItem[]; comparison?: Comparison | null;
+  focus?: string | null; feedback_language?: string;
 }
 export interface Metrics {
   talk_ratio: number; questions_asked: number; filler_count: number; filler_words: Record<string, number>;
   words_per_minute: number | null; learner_turns: number; longest_monologue_words: number;
-  avg_words_per_turn: number; duration_seconds: number; hints_used: number;
+  avg_words_per_turn: number; duration_seconds: number; hints_used: number; interruptions?: number; language?: string;
 }
 export interface SessionData {
   id: string; scenario_id: string; status: string; language: string; persona_mood: string; hints_used: number;
   started_at: string; ended_at: string | null; overall_score: number | null; evaluation: Evaluation | null;
-  metrics: Metrics | null; turns?: Turn[]; learner?: { id: string; name: string; team: string };
+  metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean; learner?: { id: string; name: string; team: string };
   scenario?: { id: string; title: string; category: string; difficulty: string; persona_name: string; persona_role: string;
     learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string };
 }
