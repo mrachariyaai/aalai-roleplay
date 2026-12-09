@@ -14,11 +14,11 @@ from sqlmodel import Session, select
 from .. import audit
 from ..db import get_db
 from ..config import settings
-from ..models import (Assignment, Certificate, Notification, ReviewComment, Role, RoleplaySession, Scenario, SessionReview, Turn,
+from ..models import (Assignment, Certificate, Role, RoleplaySession, Scenario, Turn,
                       User, utcnow, LearningPath, Persona)
 from ..responses import ok
 from ..security import current_user
-from ..services import compliance, engagement, llm, paths, scoring, voice, xapi
+from ..services import compliance, engagement, llm, paths, retention, scoring, voice, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 from ..services.avatars import avatar_versions
@@ -102,6 +102,8 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
         "focus": rs.focus, "code_mix": rs.code_mix,
         "twist": rs.curveball if rs.status != "ACTIVE" else None, "has_twist": bool(rs.curveball),
         "compliance_status": rs.compliance_status,
+        "legal_hold": rs.legal_hold,
+        "transcript_purged_at": rs.transcript_purged_at.isoformat() if rs.transcript_purged_at else None,
         "evaluation": json.loads(rs.evaluation_json) if rs.evaluation_json else None,
         "metrics": json.loads(rs.metrics_json) if rs.metrics_json else None,
     }
@@ -318,6 +320,7 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     if not any(t.speaker == "learner" for t in turns):
         rs.status, rs.ended_at = "ABANDONED", utcnow()
         db.add(rs)
+        retention.after_scoring(db, rs)
         db.commit()
         ref = audit.emit(db, "SESSION_ABANDONED", actor=user.id, target=s.id, session_id=rs.id)
         return ok(session_out(rs, s, turns), audit_ref=ref, session_id=rs.id)
@@ -348,11 +351,13 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     new_badges = engagement.award(db, user, rs.id)
     if comp and comp["status"] != "pass":
         flag_for_managers(db, user, s, rs, comp)
+    scores_only = retention.after_scoring(db, rs)
     db.commit()
     ref = audit.emit(db, "SESSION_EVALUATED", actor=user.id, target=s.id, session_id=rs.id,
                      detail=f"score={rs.overall_score}")
     base = str(request.base_url).rstrip("/")
-    out = session_out(rs, s, turns)
+    out = session_out(rs, s, turns)  # the learner sees this transcript once, even in scores-only mode
+    out["transcript_retained"] = not scores_only
     out["certificate"] = None
     if issued:
         cert, action = issued
@@ -416,20 +421,9 @@ def get_session(session_id: str, user: User = Depends(current_user), db: Session
 def delete_session(session_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Learner exercises their right to erase a session transcript and report."""
     rs = _load_owned(db, session_id, user)
-    for c in db.exec(select(ReviewComment).where(ReviewComment.session_id == rs.id)).all():
-        db.delete(c)
-    if (rv := db.get(SessionReview, rs.id)):
-        db.delete(rv)
-    for n in db.exec(select(Notification).where(Notification.link == f"/report/{rs.id}")).all():
-        db.delete(n)
-    db.flush()
-    for t in _history(db, rs.id):
-        db.delete(t)
-    for c in db.exec(select(Certificate).where(Certificate.session_id == rs.id)).all():
-        c.session_id = None  # the achievement stays; the transcript behind it is erased
-        db.add(c)
-    db.flush()
-    db.delete(rs)
+    if rs.legal_hold or user.legal_hold:
+        raise HTTPException(409, {"code": "LEGAL_HOLD", "message": "This session is on legal hold and cannot be deleted"})
+    retention.delete_session_data(db, rs)
     db.commit()
     ref = audit.emit(db, "SESSION_DELETED", actor=user.id, target=rs.scenario_id, session_id=session_id)
     return ok({"deleted": session_id}, audit_ref=ref)

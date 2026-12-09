@@ -36,6 +36,7 @@ or **OpenAI voice** (`gpt-4o-transcribe`, `gpt-4o-mini-tts`) when no Sarvam key 
 | **LMS export** | xAPI statements sent live to any LRS (completed, passed/failed, earned), JSON export, CSV completions for bulk upload, and a SCORM 1.2 package per scenario that runs inside any SCORM LMS and reports score + pass/fail back. |
 | **Single sign-on** | OpenID Connect with Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak or any OIDC provider: just-in-time accounts, roles and team from IdP groups/claims, domain allowlist, optional SSO-only mode; works inside LMS iframes via a popup. |
 | **SAML & SCIM** | SAML 2.0 sign-in (Entra ID, Okta, ADFS, Ping, OneLogin…) and SCIM 2.0 provisioning: the identity provider creates, updates and deactivates accounts and pushes groups that set roles. Admin page with setup URLs and SCIM tokens. |
+| **Data retention & privacy** | Retention policy per data type (practice transcripts, call transcripts, whole sessions, notifications, audit trail) with a scheduled purge, preview and run-now; a **scores-only** mode that deletes transcripts as soon as they are scored; **legal hold** on a person, a session or a call. Data-subject requests under DPDP / GDPR: anyone can download a ZIP of everything held about them, ask for erasure, and admins can export or erase any account. |
 | Trust & governance | Roles (learner / manager / admin), explicit consent before each session, audio never stored, learner can delete a session, managers see only their team, full audit log (admin). |
 
 Without API keys the app runs in **demo mode**: a scripted persona + heuristic scoring, and browser
@@ -75,6 +76,7 @@ Or `docker compose up --build` (app + PostgreSQL). Browsers allow microphone acc
 | `OPENAI_IMAGE_MODEL` | `gpt-image-2` | Generates persona avatars and their mood expressions |
 | `OPENAI_IMAGE_QUALITY` | `low` | `low`, `medium` or `high`; low is quick and cheap and fine at 512 px |
 | `APP_TIMEZONE` | `Asia/Kolkata` | Day and week boundaries for streaks and weekly goals (weeks start on Monday) |
+| `RETENTION_INTERVAL_HOURS` | `6` | How often the retention purge runs (`0` = only when an admin clicks *Purge now*) |
 | `SARVAM_API_KEY` | – | Enables Sarvam STT/TTS |
 | `SARVAM_STT_MODEL` | `saaras:v3` | Used for REST and streaming STT (`saaras:v4` also works) |
 | `SARVAM_TTS_MODEL` | `bulbul:v3` | Speakers: priya, ritu, neha, kavya, simran, … / shubh, aditya, rahul, amit, rohan, … (old bulbul:v2 names are mapped automatically) |
@@ -363,6 +365,48 @@ anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
   - **Dashboard:** **Compliance** shows breach rate per rule, results by learner and every flagged attempt.
   - **Export:** *Audit CSV* exports one line per rule per session, with verdict, evidence, source and reviewer note.
 
+## Data retention & privacy
+
+Audio is never stored: voice is transcribed in memory and discarded, for roleplays and for uploaded calls. What the
+platform keeps about a person is transcripts, reports (which quote what they said), scores and account records.
+
+- **Retention policy** (admin, **Data & privacy**). Each period is in days; 0 keeps the data.
+  - *Practice transcripts*: deletes the transcript lines and blanks the quotes in the report (criteria evidence, key
+    moments, "you said" rewrites, compliance quotes). Scores, feedback, metrics and coaching notes stay, and the report
+    says when the transcript was removed.
+  - *Real-call transcripts*: the same for uploaded calls.
+  - *Whole sessions*: deletes sessions including scores. Certificates and badges stay.
+  - *Read notifications*.
+  - *Audit trail*: at least 365 days, or kept forever.
+- **Scores only.** Transcripts and quotes are deleted as soon as a session or call is scored. The transcript exists only
+  while the conversation runs, because the persona needs it. Reports keep scores and feedback without quotes, and
+  managers cannot review what was said.
+- **Purge.** A background job applies the policy every `RETENTION_INTERVAL_HOURS`. Admins can also *Preview*, which
+  counts what would go without deleting anything, or *Purge now*. Every run is audited (`RETENTION_PURGE`) with counts.
+- **Legal hold.** An admin can hold a person (from the people list), a session (from its report) or a call, giving a
+  reason. Held data is skipped by the purge and cannot be deleted or erased, even by its owner.
+- **Access and portability.** **My data** shows each person what is kept and for how long, and *Download my data*
+  gives a ZIP:
+  - profile (password hash excluded)
+  - sessions with transcripts, reports, reviews and comments
+  - calls
+  - certificates
+  - assignments, paths, badges and challenges
+  - notifications
+  - SSO identities
+  - audit events about them
+
+  Admins can download the same ZIP for anyone.
+- **Erasure.** A learner can *Request erasure*, which notifies the admins. An admin confirms by typing the person's
+  e-mail address. Erasure:
+  - deletes their sessions, transcripts, calls, certificates, assignments, enrolments, badges, notifications and SSO
+    links, plus private practice scenarios made from their calls;
+  - anonymises the account ("Deleted user"; sign-in is impossible);
+  - removes their name and e-mail from audit details. The audit events themselves stay, and `USER_ERASED` records only
+    ids and counts.
+
+  Erasure is refused for someone on legal hold, for yourself, and for the last administrator.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -400,6 +444,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `personas` (managers): `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/avatar/generate?use_upload=`, `POST /{id}/avatar/upload`, `DELETE /{id}/avatar`, `GET /{id}/avatar/{mood}` (public, by unguessable id)
 - `engagement`: `GET|PATCH /me` (weekly goal, leaderboard opt-in), `GET /leaderboard?period=week|month|all&scope=team|org`, `GET /team` (managers), `GET /challenges`, `GET /challenges/{id}`, `POST /challenges` (managers), `DELETE /challenges/{id}`, `POST /challenges/{id}/join`, `POST /challenges/{id}/leave`
 - `compliance` (managers): `GET /overview?days=`, `GET /sessions?status=pass|flagged|fail`, `GET /export.csv`, `POST /sessions/{id}/rules/{rule_id}` (`dismiss` / `confirm` / `restore`)
+- `privacy`: `GET /me`, `GET /me/export` (ZIP), `POST /me/erasure-request`; admin: `GET|PUT /policy`, `POST /purge?dry_run=`, `GET /users?q=`, `GET /users/{id}/export`, `POST /users/{id}/erase`, `PUT /users/{id}/hold`, `PUT /sessions/{id}/hold`, `PUT /calls/{id}/hold`, `GET /holds`
 - `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
 - SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 
@@ -414,7 +459,7 @@ Covers live streaming turn-taking and barge-in (fake Sarvam sockets), the full l
 evaluation, assignments, analytics, scenario generation, deletion), the scoring engine (delivery targets, composite weights,
 penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, OIDC and SAML sign-in (including signature-wrapping, replay and audience attacks),
 SCIM provisioning with Okta- and Entra-style payloads, manager review and score adjustment (certificate and path effects),
-learning-path unlocking and certificates, transcript parsing, personal-data masking, audio chunking and real-call analysis, and the Sarvam request/response contract.
+learning-path unlocking and certificates, retention purges with legal hold, scores-only mode, data export and erasure, transcript parsing, personal-data masking, audio chunking and real-call analysis, and the Sarvam request/response contract.
 
 ## Roadmap ideas
 - cmi5 / SCORM 2004 packages, SAML encrypted assertions and single logout

@@ -53,6 +53,12 @@ export default function Report() {
   const general = (rv?.comments ?? []).filter((c) => c.turn_id == null);
   const canKind = !mine;
 
+  const toggleHold = async () => {
+    const reason = s.legal_hold ? "" : prompt(t("Reason for the legal hold (matter or ticket number)"));
+    if (!s.legal_hold && !reason?.trim()) return;
+    await api.put(`/privacy/sessions/${id}/hold`, { hold: !s.legal_hold, reason });
+    setS({ ...s, legal_hold: !s.legal_hold });
+  };
   const del = async () => {
     if (!confirm(t("Delete this session's transcript and report permanently?"))) return;
     await api.del(`/sessions/${id}`); nav("/history");
@@ -69,10 +75,12 @@ export default function Report() {
             {scoring && <LevelBadge level={scoring.level} />}
             {scoring && <Badge tone={scoring.passed ? "good" : "hard"}>{scoring.passed ? t("Passed") : t("Not yet passed")} · {t("pass mark {n}", { n: scoring.pass_mark })}</Badge>}
             {s.compliance_status && <Badge tone={s.compliance_status === "pass" ? "good" : s.compliance_status === "fail" ? "hard" : "medium"}>{STATUS_ICON[s.compliance_status]} {t(STATUS_LABEL[s.compliance_status])}</Badge>}
+            {s.legal_hold && <Badge tone="medium">⚖️ {t("Legal hold")}</Badge>}
             {s.focus && <Badge tone="lang">🎯 {t("Focus")}: {plan.find((p) => p.competency === s.focus)?.label ?? s.focus}</Badge>}
           </div>
         </div>
-        {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}${plan[0] ? `?focus=${plan[0].competency}` : ""}`}>↻ {t("Practise again")}</Link><button className="ghost" onClick={del}>{t("Delete")}</button></div>}
+        {mine && <div className="row gap"><Link className="button primary" to={`/scenario/${sc.id}${plan[0] ? `?focus=${plan[0].competency}` : ""}`}>↻ {t("Practise again")}</Link>{!s.legal_hold && <button className="ghost" onClick={del}>{t("Delete")}</button>}</div>}
+        {user?.role === "admin" && <button className="ghost small" onClick={toggleHold}>{s.legal_hold ? `🔓 ${t("Lift legal hold")}` : `⚖️ ${t("Place on legal hold")}`}</button>}
       </header>
 
       {rv?.review && <ReviewBanner r={rv.review} />}
@@ -179,7 +187,7 @@ export default function Report() {
           <h3>✍️ {t("Stronger ways to say it")}</h3>
           {e.better_responses.map((b, i) => (
             <div key={i} className="rewrite">
-              <div><small>{t("You said")}</small><p className="said">“{unq(b.original)}”</p></div>
+              {b.original && <div><small>{t("You said")}</small><p className="said">“{unq(b.original)}”</p></div>}
               <div><small>{t("Try instead")}</small><p className="better">“{unq(b.suggested)}”</p>{b.why && <small className="muted">{b.why}</small>}</div>
             </div>
           ))}
@@ -198,6 +206,7 @@ export default function Report() {
 
       <Card>
         <h3>{t("Transcript")}</h3>
+        {s.transcript_purged_at && <p className="muted purged-note">🗑️ {t("The transcript and quotes were deleted on {date} under your organisation's data-retention policy. Scores and coaching notes are kept.", { date: new Date(s.transcript_purged_at).toLocaleDateString() })}</p>}
         {(s.turns ?? []).map((tn, i) => {
           const km = e.key_moments.find((k) => k.turn === i);
           const breach = e.compliance?.rules.find((f) => f.turn === i && (f.status === "violated" || f.status === "missed") && !f.dismissed);

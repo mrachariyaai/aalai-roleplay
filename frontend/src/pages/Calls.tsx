@@ -6,7 +6,7 @@ import { useT } from "../i18n";
 import { Badge, Card, Loading, scoreColor } from "../components/ui";
 
 export interface CallRow { id: string; title: string; source: string; category: string; language: string; status: string; error: string;
-  overall_score: number | null; duration_seconds: number | null; redacted: number; created_at: string; practice_scenario_id: string | null;
+  overall_score: number | null; duration_seconds: number | null; redacted: number; created_at: string; practice_scenario_id: string | null; legal_hold?: boolean; transcript_purged_at?: string | null;
   owner?: { id: string; name: string; team: string } }
 
 const AUDIO = ".mp3,.wav,.m4a,.ogg,.webm,.aac,.flac,.mp4";

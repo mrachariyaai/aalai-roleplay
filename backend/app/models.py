@@ -47,6 +47,8 @@ class User(SQLModel, table=True):
     deleted: bool = False  # removed via SCIM: hidden from SCIM, kept for audit history
     weekly_goal: int = 3  # practice sessions per week the learner aims for
     leaderboard_opt_in: bool = False  # shown on leaderboards only when they choose to be
+    legal_hold: bool = False  # nothing of theirs is purged or erased while set
+    erased_at: Optional[datetime] = None  # personal data erased on request (account kept anonymised)
 
 
 class Scenario(SQLModel, table=True):
@@ -121,6 +123,8 @@ class RoleplaySession(SQLModel, table=True):
     code_mix: bool = False  # learner speaks code-mixed (e.g. Hinglish) -> codemix transcription
     curveball: Optional[str] = None  # twist drawn for this attempt (revealed in the report)
     compliance_status: Optional[str] = Field(default=None, index=True)  # pass | flagged | fail (compliance scenarios only)
+    legal_hold: bool = False  # exempt from retention purges
+    transcript_purged_at: Optional[datetime] = None  # transcript + quotes removed by the retention policy
     started_at: datetime = Field(default_factory=utcnow)
     ended_at: Optional[datetime] = None
     overall_score: Optional[float] = None
@@ -362,6 +366,8 @@ class CallAnalysis(SQLModel, table=True):
     overall_score: Optional[float] = None
     practice_scenario_id: Optional[str] = Field(default=None, foreign_key="scenario.id")
     redacted: int = 0  # number of personal details masked
+    legal_hold: bool = False
+    transcript_purged_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -434,3 +440,13 @@ class ChallengeEntry(SQLModel, table=True):
     challenge_id: str = Field(primary_key=True, foreign_key="challenge.id")
     user_id: str = Field(primary_key=True, foreign_key="user.id")
     joined_at: datetime = Field(default_factory=utcnow)
+
+
+# ----------------------------------------------------------------------------- data retention
+class OrgSetting(SQLModel, table=True):
+    """Organisation-wide settings stored as JSON (e.g. the retention policy)."""
+
+    key: str = Field(primary_key=True)
+    value_json: str = "{}"
+    updated_by: Optional[str] = None
+    updated_at: datetime = Field(default_factory=utcnow)

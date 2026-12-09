@@ -35,6 +35,7 @@ class Settings:
     openai_stt_model: str = os.getenv("OPENAI_STT_MODEL", "gpt-4o-transcribe")
     openai_realtime_url: str = os.getenv("OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
     voice_provider_pref: str = os.getenv("VOICE_PROVIDER", "auto").strip().lower()  # auto | sarvam | openai | browser
+    retention_interval_hours: float = float(os.getenv("RETENTION_INTERVAL_HOURS", "6"))  # 0 = only on demand
     app_timezone: str = os.getenv("APP_TIMEZONE", "Asia/Kolkata")  # day boundaries for streaks and weekly goals
 
     sarvam_api_key: str = os.getenv("SARVAM_API_KEY", "")
