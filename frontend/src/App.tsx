@@ -17,13 +17,14 @@ import Certificates from "./pages/Certificates";
 import Verify from "./pages/Verify";
 import Lms from "./pages/Lms";
 import LmsLaunch from "./pages/LmsLaunch";
+import SsoCallback from "./pages/SsoCallback";
 
 function Shell() {
   const { user, meta, loading, logout, setLanguage } = useApp();
   const { t, lang, translating } = useI18n();
   const nav = useNavigate();
   if (loading) return <Loading />;
-  if (!user) return <Routes><Route path="/verify/:code" element={<Verify />} /><Route path="*" element={<Login />} /></Routes>;
+  if (!user) return <Routes><Route path="/verify/:code" element={<Verify />} /><Route path="/sso/callback" element={<SsoCallback />} /><Route path="*" element={<Login />} /></Routes>;
   const isMgr = user.role === "manager" || user.role === "admin";
 
   return (
@@ -69,6 +70,7 @@ function Shell() {
           <Route path="/assignments" element={<Assignments />} />
           <Route path="/certificates" element={<Certificates />} />
           <Route path="/verify/:code" element={<Verify />} />
+          <Route path="/sso/callback" element={<SsoCallback />} />
           <Route path="/lms/launch/:scenarioId" element={<LmsLaunch />} />
           {isMgr && <Route path="/lms" element={<Lms />} />}
           {isMgr && <Route path="/team" element={<Team />} />}

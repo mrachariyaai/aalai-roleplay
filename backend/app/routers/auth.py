@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from .. import audit
-from ..config import LANGUAGES
+from ..config import LANGUAGES, settings
 from ..db import get_db
 from ..models import Role, User
 from ..responses import ok
@@ -46,6 +46,8 @@ def public_user(u: User) -> dict:
 @router.post("/register")
 def register(body: RegisterIn, db: Session = Depends(get_db)):
     """Self-service sign-up. New accounts are always learners; admins promote roles."""
+    if not settings.password_login:
+        raise HTTPException(403, {"code": "SSO_REQUIRED", "message": "Sign up with your organisation's single sign-on."})
     email = body.email.strip().lower()
     if "@" not in email:
         raise HTTPException(400, "Invalid email")
@@ -63,9 +65,12 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
 def login(body: LoginIn, db: Session = Depends(get_db)):
     """Exchange credentials for a JWT."""
     u = db.exec(select(User).where(User.email == body.email.strip().lower())).first()
-    if not u or not verify_password(body.password, u.password_hash):
+    if not u or not u.password_hash or not verify_password(body.password, u.password_hash):
         audit.emit(db, "LOGIN", target=body.email.strip().lower(), outcome="FAILURE")
         raise HTTPException(401, "Invalid email or password")
+    if not settings.password_login and u.role != Role.ADMIN:  # admins keep password access as break-glass
+        audit.emit(db, "LOGIN", actor=u.id, target=u.id, outcome="SSO_REQUIRED")
+        raise HTTPException(403, {"code": "SSO_REQUIRED", "message": "Use your organisation's single sign-on."})
     audit.emit(db, "LOGIN", actor=u.id, target=u.id)
     return ok({"token": create_token(u), "user": public_user(u)})
 

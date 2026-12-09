@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -163,3 +164,28 @@ class Certificate(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
     revoked: bool = False
     revoked_reason: str = ""
+
+
+class UserIdentity(SQLModel, table=True):
+    """Links a user to an account at an SSO identity provider (provider + subject is unique)."""
+
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_identity_provider_subject"),)
+
+    id: str = Field(default_factory=lambda: new_id("idn"), primary_key=True)
+    user_id: str = Field(index=True, foreign_key="user.id")
+    provider: str = Field(index=True)
+    subject: str = Field(index=True)
+    email: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    last_login_at: datetime = Field(default_factory=utcnow)
+
+
+class SsoTicket(SQLModel, table=True):
+    """One-time, 60-second ticket the browser trades for a session token after SSO (stored hashed)."""
+
+    id: str = Field(primary_key=True)  # sha256 of the ticket
+    user_id: str = Field(foreign_key="user.id")
+    provider: str
+    next_path: str = "/"
+    expires_at: datetime
+    used: bool = False

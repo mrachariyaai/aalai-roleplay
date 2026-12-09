@@ -47,6 +47,10 @@ class Settings:
     seed_demo: bool = os.getenv("SEED_DEMO", "true").lower() in {"1", "true", "yes"}
     token_ttl_minutes: int = int(os.getenv("TOKEN_TTL_MINUTES", "720"))
 
+    # Single sign-on: providers are read by services/oidc.py (SSO_PROVIDERS=...).
+    # PASSWORD_LOGIN=false disables sign-up and password sign-in for everyone except admins (break-glass).
+    password_login: bool = os.getenv("PASSWORD_LOGIN", "true").lower() in {"1", "true", "yes"}
+
     # Certificates & LMS
     public_base_url: str = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")  # e.g. https://roleplay.example.com
     org_name: str = os.getenv("ORG_NAME", "AALAI")

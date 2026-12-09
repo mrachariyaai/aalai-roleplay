@@ -27,6 +27,7 @@ track team skill gaps.
 | Manager tools | Scenario Builder (full persona + rubric editor, Sarvam voice preview), **AI scenario generator** from a one-line brief, assignments with due date and pass score, team analytics (leaderboard, competency gaps, **skill heatmap** learner × competency, hardest scenarios, recent sessions → review any report). |
 | **Certificates** | Issued automatically when a learner passes a scenario (upgraded if they later score higher): PDF with QR code, public verification page `/verify/<code>`, manager revocation. |
 | **LMS export** | xAPI statements sent live to any LRS (completed, passed/failed, earned), JSON export, CSV completions for bulk upload, and a SCORM 1.2 package per scenario that runs inside any SCORM LMS and reports score + pass/fail back. |
+| **Single sign-on** | OpenID Connect with Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak or any OIDC provider: just-in-time accounts, roles and team from IdP groups/claims, domain allowlist, optional SSO-only mode; works inside LMS iframes via a popup. |
 | Trust & governance | Roles (learner / manager / admin), explicit consent before each session, audio never stored, learner can delete a session, managers see only their team, full audit log (admin). |
 
 Without API keys the app runs in **demo mode**: a scripted persona + heuristic scoring, and browser
@@ -136,6 +137,32 @@ plan, attach a technique and drill to each, and recommend the next scenarios tha
 - **Speech:** tick "I mix languages" on the briefing to use Sarvam's code-mix transcription (Hinglish, Tanglish…).
   Code-mixing is never penalised in scoring.
 
+## Single sign-on
+
+OpenID Connect (authorization code + PKCE). Configure one block per provider in `backend/.env`
+(see `.env.example`), and register this redirect URI at the identity provider:
+
+```
+<PUBLIC_BASE_URL>/api/v1/auth/sso/<provider>/callback      e.g. https://roleplay.acme.com/api/v1/auth/sso/microsoft/callback
+```
+
+| Provider | Minimum settings |
+|---|---|
+| Google Workspace | `SSO_PROVIDERS=google`, `SSO_GOOGLE_CLIENT_ID`, `SSO_GOOGLE_CLIENT_SECRET` (+ `SSO_GOOGLE_ALLOWED_DOMAINS`) |
+| Microsoft Entra ID | `SSO_PROVIDERS=microsoft`, `SSO_MICROSOFT_TENANT`, `_CLIENT_ID`, `_CLIENT_SECRET` |
+| Okta / Auth0 / Keycloak / other | `SSO_PROVIDERS=okta`, `SSO_OKTA_ISSUER`, `_CLIENT_ID`, `_CLIENT_SECRET` |
+
+- **Accounts:** first sign-in creates the account (turn off with `_AUTO_PROVISION=false`). An existing password
+  account is linked only when the IdP confirms the email (`email_verified`), so nobody can take over an account
+  by typing someone else's email into an IdP profile.
+- **Roles & teams:** `_ADMIN_GROUPS` / `_MANAGER_GROUPS` map IdP groups to roles on every sign-in (the IdP is the
+  source of truth); `_TEAM_CLAIM=department` sets the team.
+- **SSO only:** `PASSWORD_LOGIN=false` disables sign-up and password sign-in except for admins (break-glass).
+- **Security:** ID tokens are verified against the provider's published keys (signature, issuer, audience, expiry,
+  nonce); state and the PKCE verifier live in a signed HttpOnly cookie; the browser gets a one-time 60-second
+  ticket in the URL fragment, never the session token. Every sign-in, link, provisioning and role change is audited.
+- **Inside an LMS:** identity providers refuse to load in iframes, so SCORM-launched sessions sign in through a popup.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -158,7 +185,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 
 ## API (all under `/api/v1`, responses wrapped as `{status, data, audit_ref?, session_id?}`)
 
-- `auth`: `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
+- `auth`: `GET /sso/providers`, `GET /sso/{provider}/start`, `GET /sso/{provider}/callback`, `POST /sso/exchange`, `POST /register`, `POST /login`, `GET|PATCH /me`, `GET /users`, `PATCH /users/{id}` (admin)
 - `scenarios`: `GET /meta`, `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /generate`, `POST /voice-preview`
 - `sessions`: `POST /` (start, needs consent), `POST /{id}/turn`, `POST /{id}/turn/audio`, `POST /{id}/hint`, `POST /{id}/end`, `GET /`, `GET /{id}`, `DELETE /{id}`
 - `assignments`: `POST /`, `GET /`, `DELETE /{id}`
@@ -179,5 +206,5 @@ evaluation, assignments, analytics, scenario generation, deletion), the scoring 
 penalties and caps, improvement-plan ranking, attempt comparison), multilingual metrics, UI translation, and the Sarvam request/response contract.
 
 ## Roadmap ideas
-- SSO, cmi5 / SCORM 2004 packages
+- SAML 2.0, SCIM user provisioning, cmi5 / SCORM 2004 packages
 - Alembic migrations for PostgreSQL
