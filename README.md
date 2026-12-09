@@ -14,6 +14,7 @@ track team skill gaps.
 |---|---|
 | Practice library | 9 seed scenarios across sales, service, negotiation, interviews, leadership, healthcare, collections — in English, Hindi and Tamil. Filter by category, difficulty, language. |
 | AI personas | Personality, background, **hidden objections** revealed only when probed well, difficulty-dependent resistance, live **mood** tracking (hostile → convinced), natural end-of-conversation detection. |
+| **Persona library & avatars** | Reusable customer types (angry customer, price-sensitive buyer, sceptical CFO…) linked to any scenario. Each gets a face, uploaded or generated in a 3D-cartoon style. One expression per mood follows the conversation, and the face moves while the persona speaks. **Curveballs** dropped in at random mid-call make every attempt different. |
 | Voice roleplay | Push-to-talk mic → Sarvam STT → OpenAI persona → Sarvam TTS, played back in the persona's voice. Typed input also supported. 11 languages (en/hi/bn/ta/te/kn/ml/mr/gu/pa/od-IN); any scenario can be practised in another language. |
 | **Live voice with barge-in** | Hands-free streaming conversation: the mic streams continuously, the persona answers when you pause, its reply is spoken while it is still being written, and you can **interrupt it mid-sentence just by talking**. Push-to-talk remains available. |
 | Live coach | "Coach hint" whispers a tip + example line (usage is counted in the report). |
@@ -68,6 +69,8 @@ Or `docker compose up --build` (app + PostgreSQL). Browsers allow microphone acc
 | `OPENAI_API_KEY` | – | Enables real personas/evaluation |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Persona + coach (fast) |
 | `OPENAI_EVAL_MODEL` | = `OPENAI_MODEL` | Scoring & scenario generation (use a stronger model) |
+| `OPENAI_IMAGE_MODEL` | `gpt-image-2` | Generates persona avatars and their mood expressions |
+| `OPENAI_IMAGE_QUALITY` | `low` | `low`, `medium` or `high`; low is quick and cheap and fine at 512 px |
 | `SARVAM_API_KEY` | – | Enables Sarvam STT/TTS |
 | `SARVAM_STT_MODEL` | `saaras:v3` | Used for REST and streaming STT (`saaras:v4` also works) |
 | `SARVAM_TTS_MODEL` | `bulbul:v3` | Speakers: priya, ritu, neha, kavya, simran, … / shubh, aditya, rahul, amit, rohan, … (old bulbul:v2 names are mapped automatically) |
@@ -255,6 +258,31 @@ anyone from the same page, but the IdP's next sync wins for SCIM-managed users.
   - **Access:** the learner's manager and admins can open the analysis.
   - **Consent:** the uploader must confirm consent.
 
+## Persona library, avatars and curveballs
+
+- **Library:** **Persona library** (managers/admins) holds reusable customer types: an angry customer, a price-sensitive
+  buyer, a sceptical CFO, a busy founder, a confused customer and a tough negotiator are seeded. A persona without a team is
+  shared and any manager can edit it; one with a team belongs to that team. In the **Scenario Builder**, *Start from library
+  persona* copies its details into the scenario (still editable) and links it, so the scenario uses its avatar and curveballs.
+- **Avatars:**
+  - **Upload** a picture (PNG, JPEG or WebP, up to 8 MB), or **generate** a 3D-cartoon portrait from the persona's
+    appearance with OpenAI (`OPENAI_IMAGE_MODEL`).
+  - **Expressions:** the other six moods (hostile, frustrated, skeptical, curious, interested, convinced) are made as
+    edits of the neutral portrait, so the face stays the same person. *Generate expressions from my picture* does this
+    for an uploaded image.
+  - **Timing and storage:** generation runs in the background and takes about 40 s at low quality. Images are stored in
+    the database as 512 px WebP.
+  - **During a call:** the face follows the persona's mood, cross-fading between expressions, and moves (head bob and
+    halo) while the persona speaks. Motion is reduced when the browser asks for it.
+  - **Fallback:** a mood that fails to generate falls back to the neutral picture.
+- **Curveballs:**
+  - **Source:** scenarios and personas each carry a list of twists, such as "demands to speak to a manager" or "a
+    competitor quoted 25% less".
+  - **Each attempt:** one is picked at random from both lists and the persona brings it in mid-call, so repeat attempts
+    differ. The learner can switch this off on the briefing page.
+  - **After the call:** the twist is hidden while the call runs, then shown on the report, and the evaluation knows
+    which twist was thrown.
+
 ## Certificates & LMS
 
 **Certificates.** One per learner and scenario, issued the moment a session passes (score ≥ pass mark).
@@ -289,6 +317,7 @@ right address, and serve the app over HTTPS when the LMS is HTTPS.
 - `notifications`: `GET /`, `POST /{id}/read`, `POST /read-all`
 - `paths`: `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}` (unpublish), `POST /{id}/enroll`, `POST /{id}/assign`, `GET /{id}/progress`
 - `calls`: `POST /` (multipart: recording, transcript file or text), `POST /speakers`, `GET /?scope=mine|team`, `GET /{id}`, `DELETE /{id}`, `POST /{id}/practice`
+- `personas` (managers): `GET /`, `GET /{id}`, `POST /`, `PUT /{id}`, `DELETE /{id}`, `POST /{id}/avatar/generate?use_upload=`, `POST /{id}/avatar/upload`, `DELETE /{id}/avatar`, `GET /{id}/avatar/{mood}` (public, by unguessable id)
 - `admin/identity` (admin): `GET /`, `POST /scim-tokens`, `DELETE /scim-tokens/{id}`
 - SCIM 2.0 at `/scim/v2` (bearer SCIM token): `Users`, `Groups`, `ServiceProviderConfig`, `ResourceTypes`, `Schemas`
 

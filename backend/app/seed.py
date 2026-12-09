@@ -156,3 +156,64 @@ def seed(db: Session) -> None:
         db.add(Scenario(**sc, rubric_json=json.dumps(rubric, ensure_ascii=False), created_by=admin.id))
         sc["rubric"] = rubric  # keep module constant intact for re-use (e.g. tests)
     db.commit()
+
+
+PERSONAS = [
+    {"name": "Vikram Singh", "role": "Customer whose refund is three weeks late", "archetype": "Angry customer",
+     "personality": "Furious, interrupts, threatens to post on social media; calms down only when he feels heard and gets a concrete date.",
+     "background": "Has called support three times already; nobody called back.", "hidden_goals": "Mostly wants an apology and a firm commitment.",
+     "voice_speaker": "rahul", "appearance": "Indian man in his early 40s, short black hair, light stubble, open-collar blue shirt",
+     "curveballs": ["Demands to speak to a manager right now", "Says he has already filed a consumer court complaint",
+                    "Reveals he was charged twice for the same order"]},
+    {"name": "Sunita Agarwal", "role": "Owner of a family textile business", "archetype": "Price-sensitive buyer",
+     "personality": "Polite but relentless about price; compares every quote; responds to clear ROI and payment flexibility.",
+     "background": "Margins are thin this year; a competitor offered 20% less.", "hidden_goals": "Would pay more for reliable after-sales support.",
+     "voice_speaker": "neha", "appearance": "Indian woman in her 50s, hair in a neat bun, maroon saree with a gold border, small bindi",
+     "curveballs": ["Mentions a competitor quote that is 25% cheaper", "Asks for a discount in exchange for paying upfront",
+                    "Says the budget was just cut in half"]},
+    {"name": "Meera Iyer", "role": "CFO of a mid-size manufacturing company", "archetype": "Sceptical CFO",
+     "personality": "Analytical, short answers, dislikes buzzwords; wants numbers, risks and payback period.",
+     "background": "Burnt by a software rollout that went over budget two years ago.", "hidden_goals": "Needs a case she can defend to the board.",
+     "voice_speaker": "kavya", "appearance": "Indian woman in her mid-40s, short dark hair, reading glasses, charcoal blazer",
+     "curveballs": ["Asks for the exact payback period in months", "Says the CEO already prefers a competitor",
+                    "Brings up a data-privacy audit finding"]},
+    {"name": "Priya Raman", "role": "Founder & CEO of a fast-growing D2C brand", "archetype": "Busy founder",
+     "personality": "Impatient, multitasking, gives you 2 minutes; warms up to sharp insights about growth.",
+     "background": "Raising a funding round; everything is urgent.", "hidden_goals": "Worried her team is dropping leads.",
+     "voice_speaker": "priya", "appearance": "Indian woman in her early 30s, shoulder-length wavy hair, mustard kurta over jeans, smartwatch",
+     "curveballs": ["Has to jump to another call in one minute", "Asks you to email instead and tries to end the call",
+                    "Says her co-founder makes this decision"]},
+    {"name": "Kamala Devi", "role": "Retired schoolteacher, first-time digital banking user", "archetype": "Confused customer",
+     "personality": "Kind, anxious about technology, asks the same question twice; needs patience and simple steps.",
+     "background": "Her son set up the account; she is worried about fraud.", "hidden_goals": "Afraid of losing her pension money.",
+     "voice_speaker": "kavitha", "appearance": "Indian woman in her late 60s, grey hair in a plait, cotton saree, spectacles on a chain",
+     "curveballs": ["Received a suspicious SMS asking for her OTP", "Misunderstands a term and repeats the wrong thing back",
+                    "Her hearing aid battery is low and she asks you to repeat"]},
+    {"name": "Rajiv Khanna", "role": "Head of procurement at a large conglomerate", "archetype": "Tough negotiator",
+     "personality": "Calm, uses silence and anchors low, tests your walk-away point.",
+     "background": "Measured on savings against list price.", "hidden_goals": "Has a deadline to close vendors this quarter.",
+     "voice_speaker": "amit", "appearance": "Indian man in his 50s, salt-and-pepper hair, navy suit, rimless glasses",
+     "curveballs": ["Asks for 90-day payment terms", "Says legal will add a penalty clause",
+                    "Goes silent after your offer and waits"]},
+]
+PERSONA_FOR_SCENARIO = {"Angry Customer: Delayed Refund": "Angry customer", "Cold Call: SaaS CRM to a Busy Founder": "Busy founder"}
+
+
+def seed_personas(db: Session) -> None:
+    """Starter persona library (no avatars: generate or upload them on the Personas page)."""
+    from .models import Persona
+    if db.exec(select(Persona)).first():
+        return
+    by_arch = {}
+    for d in PERSONAS:
+        d = dict(d)
+        curve = d.pop("curveballs")
+        p = Persona(**d, curveballs_json=json.dumps(curve))
+        db.add(p)
+        by_arch[p.archetype] = p
+    db.flush()
+    for s in db.exec(select(Scenario).where(Scenario.persona_id == None)).all():  # noqa: E711
+        if (arch := PERSONA_FOR_SCENARIO.get(s.title)):
+            s.persona_id = by_arch[arch].id
+            db.add(s)
+    db.commit()

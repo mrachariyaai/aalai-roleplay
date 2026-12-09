@@ -12,6 +12,7 @@ import History from "./pages/History";
 import Assignments from "./pages/Assignments";
 import Team from "./pages/Team";
 import Builder from "./pages/Builder";
+import Personas from "./pages/Personas";
 import AuditLog from "./pages/AuditLog";
 import Certificates from "./pages/Certificates";
 import Verify from "./pages/Verify";
@@ -51,6 +52,7 @@ function Shell() {
           {isMgr && <NavLink to="/reviews">🧑‍🏫 {t("Review queue")}</NavLink>}
           {isMgr && <NavLink to="/team">👥 {t("Team Analytics")}</NavLink>}
           {isMgr && <NavLink to="/builder">🛠️ {t("Scenario Builder")}</NavLink>}
+          {isMgr && <NavLink to="/personas">🧑‍🎤 {t("Persona library")}</NavLink>}
           {isMgr && <NavLink to="/lms">🔌 {t("LMS Integration")}</NavLink>}
           {user.role === "admin" && <NavLink to="/identity">🪪 {t("Identity & provisioning")}</NavLink>}
           {user.role === "admin" && <NavLink to="/audit">🔐 {t("Audit Log")}</NavLink>}
@@ -95,6 +97,7 @@ function Shell() {
           {isMgr && <Route path="/lms" element={<Lms />} />}
           {isMgr && <Route path="/team" element={<Team />} />}
           {isMgr && <Route path="/builder" element={<Builder />} />}
+          {isMgr && <Route path="/personas" element={<Personas />} />}
           {isMgr && <Route path="/builder/:id" element={<Builder />} />}
           {user.role === "admin" && <Route path="/identity" element={<Identity />} />}
           {user.role === "admin" && <Route path="/audit" element={<AuditLog />} />}

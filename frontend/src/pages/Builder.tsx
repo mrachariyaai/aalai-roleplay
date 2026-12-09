@@ -5,6 +5,8 @@ import { speak } from "../audio";
 import { useApp } from "../context";
 import { useT } from "../i18n";
 import { Badge, Card } from "../components/ui";
+import PersonaAvatar from "../components/PersonaAvatar";
+import { Persona } from "./Personas";
 
 type Draft = Omit<Scenario, "id" | "category_label" | "language_label" | "stats"> & { id?: string };
 
@@ -12,7 +14,7 @@ const EMPTY: Draft = {
   title: "", category: "sales", difficulty: "medium", language: "en-IN", description: "", learner_role: "", learner_objective: "",
   persona_name: "", persona_role: "", persona_personality: "", persona_background: "", persona_hidden_goals: "", opening_line: "",
   voice_speaker: "priya", voice_pace: 1, rubric: [{ name: "Communication", description: "Clarity, empathy and structure", weight: 1 }],
-  max_turns: 20, duration_minutes: 10, tags: "", is_published: true,
+  max_turns: 20, duration_minutes: 10, tags: "", is_published: true, persona_id: null, curveballs: [],
 };
 
 export default function Builder() {
@@ -26,15 +28,24 @@ export default function Builder() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [fw, setFw] = useState<Framework | null>(null);
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [newBall, setNewBall] = useState("");
 
   const loadList = () => api.get<Scenario[]>("/scenarios?include_drafts=true").then(setList);
-  useEffect(() => { loadList(); api.get<Framework>("/analytics/framework?lang=en-IN").then(setFw).catch(() => {}); }, []);
+  useEffect(() => { loadList(); api.get<Framework>("/analytics/framework?lang=en-IN").then(setFw).catch(() => {}); api.get<Persona[]>("/personas").then(setPersonas).catch(() => {}); }, []);
   useEffect(() => {
     if (id) api.get<Scenario>(`/scenarios/${id}`).then((s) => setD(s));
     else setD(EMPTY);
   }, [id]);
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
+  const pickPersona = (pid: string) => {
+    const p = personas.find((x) => x.id === pid);
+    if (!p) { set("persona_id", null); return; }
+    setD((x) => ({ ...x, persona_id: p.id, persona_name: p.name, persona_role: p.role, persona_personality: p.personality,
+      persona_background: p.background, persona_hidden_goals: p.hidden_goals, voice_speaker: p.voice_speaker, voice_pace: p.voice_pace }));
+  };
+  const linked = personas.find((x) => x.id === d.persona_id);
   const setRubric = (i: number, patch: Partial<RubricItem>) => set("rubric", d.rubric.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const generate = async () => {
@@ -110,6 +121,13 @@ export default function Builder() {
             {input("learner_objective", "Learner objective (success criteria)", true)}
           </div>
           <h3>{t("Persona")}</h3>
+          <div className="persona-pick">
+            <PersonaAvatar personaId={linked?.avatar_moods.length ? linked.id : null} name={d.persona_name || "?"} size="lg" version={linked?.avatar_version} />
+            <label>{t("Start from library persona")}<select value={d.persona_id || ""} onChange={(e) => pickPersona(e.target.value)}>
+              <option value="">{t("— Custom persona (no avatar) —")}</option>
+              {personas.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.archetype || p.role}</option>)}</select>
+              <small className="muted">{t("Copies the persona's details here (you can still edit them) and uses its avatar and curveballs.")}</small></label>
+          </div>
           <div className="form-grid">
             {input("persona_name", "Name")}
             {input("persona_role", "Role")}
@@ -124,6 +142,16 @@ export default function Builder() {
             <label>{t("Max turns")}<input type="number" min={2} max={60} value={d.max_turns} onChange={(e) => set("max_turns", +e.target.value)} /></label>
             <label>Duration (min)<input type="number" min={1} max={60} value={d.duration_minutes} onChange={(e) => set("duration_minutes", +e.target.value)} /></label>
             {input("tags", "Tags (comma separated)")}
+          </div>
+          <h3>{t("Curveballs")}</h3>
+          <p className="muted"><small>{t("One is picked at random for each attempt (plus the linked persona's own), so repeat attempts play out differently. The learner sees which one it was after the call.")}</small></p>
+          <ul className="curveballs">
+            {d.curveballs.map((c, i) => <li key={i}><span>{c}</span><button type="button" className="ghost small" onClick={() => set("curveballs", d.curveballs.filter((_, j) => j !== i))}>✕</button></li>)}
+            {linked?.curveballs.map((c, i) => <li key={`p${i}`} className="muted"><span>{c}</span><small>{t("from persona")}</small></li>)}
+          </ul>
+          <div className="row">
+            <input value={newBall} placeholder={t("e.g. Mid-call, mentions a competitor quoted 20% less")} onChange={(e) => setNewBall(e.target.value)} />
+            <button type="button" className="ghost" disabled={!newBall.trim()} onClick={() => { set("curveballs", [...d.curveballs, newBall.trim()]); setNewBall(""); }}>{t("Add")}</button>
           </div>
           <h3>{t("Scoring rubric")}</h3>
           <p className="muted"><small>{t("Each criterion maps to a competency so learners get a targeted improvement plan. Rubric = 60% of the score, delivery 25%, outcome 15%.")}</small></p>

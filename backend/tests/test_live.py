@@ -74,7 +74,7 @@ LONG = ["Look, ", "I really ", "don't have time. ", "We tried three CRMs already
         "My team just uses WhatsApp. ", "Why would yours be any different? ", "\n[[mood=skeptical;end=false]]"]
 
 
-async def slow_persona(s, history):
+async def slow_persona(s, history, twist=""):
     for d in LONG:
         await asyncio.sleep(0.12)
         yield d
@@ -185,7 +185,7 @@ def test_client_barge_in_and_typed_text(monkeypatch):
 
 
 def test_barge_in_while_still_playing_marks_turn(monkeypatch):
-    async def short(s, history):
+    async def short(s, history, twist=""):
         yield "Fine, go ahead. "
         yield "\n[[mood=neutral;end=false]]"
 

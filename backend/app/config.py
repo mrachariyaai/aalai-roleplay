@@ -28,6 +28,8 @@ class Settings:
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     openai_eval_model: str = os.getenv("OPENAI_EVAL_MODEL", "") or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    openai_image_model: str = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2")  # persona avatars
+    openai_image_quality: str = os.getenv("OPENAI_IMAGE_QUALITY", "low")  # low | medium | high
 
     sarvam_api_key: str = os.getenv("SARVAM_API_KEY", "")
     sarvam_base_url: str = os.getenv("SARVAM_BASE_URL", "https://api.sarvam.ai")

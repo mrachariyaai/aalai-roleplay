@@ -15,6 +15,7 @@ from ..models import Role, RoleplaySession, Scenario, User
 from ..responses import ok
 from ..security import current_user, require_role
 from ..services import llm, sarvam
+from ..services.avatars import avatar_versions
 
 router = APIRouter(prefix="/api/v1/scenarios", tags=["scenarios"])
 
@@ -59,6 +60,8 @@ class ScenarioIn(BaseModel):
     duration_minutes: int = Field(default=10, ge=1, le=60)
     tags: str = ""
     is_published: bool = True
+    persona_id: Optional[str] = None
+    curveballs: list[str] = Field(default_factory=list, max_length=12)
 
 
 class GenerateIn(BaseModel):
@@ -76,10 +79,12 @@ class PreviewIn(BaseModel):
     pace: float = 1.0
 
 
-def scenario_out(s: Scenario, stats: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Serialize a scenario for the API."""
-    d = s.model_dump(exclude={"rubric_json"})
+def scenario_out(s: Scenario, stats: Optional[dict[str, Any]] = None, avatars: Optional[dict[str, int]] = None) -> dict[str, Any]:
+    """Serialize a scenario for the API. `avatar_version` is set when the linked persona has a picture."""
+    d = s.model_dump(exclude={"rubric_json", "curveballs_json"})
+    d["avatar_version"] = (avatars if avatars is not None else avatar_versions([s.persona_id])).get(s.persona_id or "")
     d["rubric"] = s.rubric
+    d["curveballs"] = s.curveballs
     d["created_at"] = s.created_at.isoformat()
     d["category_label"] = CATEGORIES.get(s.category, s.category.title())
     d["language_label"] = LANGUAGES.get(s.language, s.language)
@@ -98,7 +103,8 @@ def _validate(body: ScenarioIn) -> None:
 
 
 def _apply(s: Scenario, body: ScenarioIn) -> None:
-    data = body.model_dump(exclude={"rubric"})
+    s.curveballs_json = json.dumps([c.strip()[:300] for c in body.curveballs if c.strip()], ensure_ascii=False)
+    data = body.model_dump(exclude={"rubric", "curveballs"})
     for k, v in data.items():
         setattr(s, k, v)
     s.rubric_json = json.dumps([r.model_dump() for r in body.rubric])
@@ -142,7 +148,8 @@ def list_scenarios(category: Optional[str] = None, difficulty: Optional[str] = N
         .group_by(RoleplaySession.scenario_id)
     ).all()
     mine = {sid: {"attempts": n, "best_score": best} for sid, n, best in rows}
-    return ok([scenario_out(s, mine.get(s.id, {"attempts": 0, "best_score": None})) for s in items])
+    avatars = avatar_versions(s.persona_id for s in items)
+    return ok([scenario_out(s, mine.get(s.id, {"attempts": 0, "best_score": None}), avatars) for s in items])
 
 
 @router.get("/{scenario_id}")

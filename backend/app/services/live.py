@@ -67,8 +67,9 @@ class LiveConversation:
     """State machine for one live roleplay connection."""
 
     def __init__(self, session_id: str, user_id: str, scenario: Scenario, language: str,
-                 send: Send, stt: Any) -> None:
+                 send: Send, stt: Any, twist: str = "") -> None:
         self.session_id, self.user_id, self.scenario, self.language = session_id, user_id, scenario, language
+        self.twist = twist
         self.send, self.stt = send, stt
         self.epoch = 0  # bumps on every interruption; stale audio carries an old epoch
         self.persona_task: Optional[asyncio.Task] = None
@@ -233,7 +234,7 @@ class LiveConversation:
 
             history = self._history()
             filt, chunker = llm.MarkerFilter(), SentenceChunker()
-            async for delta in llm.persona_reply_stream(self.scenario, history):
+            async for delta in llm.persona_reply_stream(self.scenario, history, twist=self.twist):
                 raw += delta
                 visible = filt.feed(delta)
                 if visible:

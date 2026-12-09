@@ -18,7 +18,7 @@ LINES = ["Hi! Thanks for your time. How do you handle this today?", "What happen
 
 
 def fake_eval(score):
-    async def _eval(s, history, metrics, feedback_language="en-IN", focus=None):
+    async def _eval(s, history, metrics, feedback_language="en-IN", focus=None, twist=""):
         data = {"criteria": [{"name": r["name"], "score": score, "evidence": "", "feedback": "ok"} for r in s.rubric],
                 "outcome": "achieved" if score >= 7 else "not_achieved", "summary": "s"}
         return llm._finalize_eval(data, s.rubric)

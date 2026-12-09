@@ -8,6 +8,7 @@ export interface Scenario {
   persona_name: string; persona_role: string; persona_personality: string; persona_background: string;
   persona_hidden_goals: string; opening_line: string; voice_speaker: string; voice_pace: number;
   rubric: RubricItem[]; max_turns: number; duration_minutes: number; tags: string; is_published: boolean;
+  persona_id?: string | null; avatar_version?: number | null; curveballs: string[];
   stats?: { attempts: number; best_score: number | null };
 }
 export interface Turn { id: number; speaker: "learner" | "persona"; text: string; mood?: string | null; audio_ms?: number | null }
@@ -54,10 +55,11 @@ export interface Metrics {
 export interface SessionData {
   id: string; scenario_id: string; status: string; language: string; persona_mood: string; hints_used: number;
   started_at: string; ended_at: string | null; overall_score: number | null; evaluation: Evaluation | null;
-  metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean;
+  metrics: Metrics | null; turns?: Turn[]; focus?: string | null; code_mix?: boolean; twist?: string | null; has_twist?: boolean;
   certificate?: { id: string; code: string; status: string } | null; learner?: { id: string; name: string; team: string };
   scenario?: { id: string; title: string; category: string; difficulty: string; persona_name: string; persona_role: string;
-    learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string };
+    learner_role: string; learner_objective: string; max_turns: number; duration_minutes: number; voice_speaker: string; language: string;
+    persona_id?: string | null; avatar_version?: number | null };
 }
 export interface TurnResult {
   learner_text: string; reply: string | null; mood?: string; conversation_over?: boolean; limit_reached?: boolean;

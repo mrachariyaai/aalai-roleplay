@@ -75,6 +75,15 @@ class Scenario(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     # A learner's personal practice scenario (e.g. generated from one of their real calls): hidden from the library.
     private_to: Optional[str] = Field(default=None, index=True)
+    persona_id: Optional[str] = Field(default=None, index=True)  # library persona: supplies the avatar
+    curveballs_json: str = "[]"  # twists; one may be drawn at random per attempt
+
+    @property
+    def curveballs(self) -> list[str]:
+        try:
+            return [str(x) for x in json.loads(self.curveballs_json or "[]") if str(x).strip()]
+        except json.JSONDecodeError:
+            return []
 
     @property
     def rubric(self) -> list[dict[str, Any]]:
@@ -99,6 +108,7 @@ class RoleplaySession(SQLModel, table=True):
     hints_used: int = 0
     focus: Optional[str] = None  # competency the learner chose to practise this attempt
     code_mix: bool = False  # learner speaks code-mixed (e.g. Hinglish) -> codemix transcription
+    curveball: Optional[str] = None  # twist drawn for this attempt (revealed in the report)
     started_at: datetime = Field(default_factory=utcnow)
     ended_at: Optional[datetime] = None
     overall_score: Optional[float] = None
@@ -340,4 +350,45 @@ class CallAnalysis(SQLModel, table=True):
     overall_score: Optional[float] = None
     practice_scenario_id: Optional[str] = Field(default=None, foreign_key="scenario.id")
     redacted: int = 0  # number of personal details masked
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+# ----------------------------------------------------------------------------- persona library
+class Persona(SQLModel, table=True):
+    """A reusable customer type (angry, price-sensitive, sceptical CFO…) with an avatar and curveballs."""
+
+    id: str = Field(default_factory=lambda: new_id("prs"), primary_key=True)
+    name: str
+    role: str
+    archetype: str = ""  # short label, e.g. "Price-sensitive buyer"
+    personality: str = ""
+    background: str = ""
+    hidden_goals: str = ""
+    voice_speaker: str = "priya"
+    voice_pace: float = 1.0
+    appearance: str = ""  # used to generate the avatar
+    curveballs_json: str = "[]"
+    team: Optional[str] = None  # None = everyone
+    avatar_status: str = "none"  # none | generating | ready | failed
+    avatar_error: str = ""
+    avatar_version: int = 0  # bumps on change (cache busting)
+    created_by: Optional[str] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def curveballs(self) -> list[str]:
+        try:
+            return [str(x) for x in json.loads(self.curveballs_json or "[]") if str(x).strip()]
+        except json.JSONDecodeError:
+            return []
+
+
+class PersonaImage(SQLModel, table=True):
+    """Avatar picture of a persona for one mood (stored in the database, ~60 KB WebP each)."""
+
+    persona_id: str = Field(primary_key=True, foreign_key="persona.id")
+    mood: str = Field(primary_key=True)
+    content_type: str = "image/webp"
+    data: bytes
+    source: str = "generated"  # generated | uploaded
     created_at: datetime = Field(default_factory=utcnow)

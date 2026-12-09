@@ -14,8 +14,8 @@ from sqlmodel import Session
 from .config import settings
 from .db import engine, init_db
 from .routers import (analytics, assignments, auth, calls, certificates, i18n, identity, live, lms, notifications, paths,
-                      reviews, saml, scenarios, scim, sessions, sso)
-from .seed import seed
+                      personas, reviews, saml, scenarios, scim, sessions, sso)
+from .seed import seed, seed_personas
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -27,6 +27,7 @@ async def lifespan(_: FastAPI):
     if settings.seed_demo:
         with Session(engine) as db:
             seed(db)
+            seed_personas(db)
     yield
 
 
@@ -53,7 +54,7 @@ app.add_exception_handler(scim.ScimError, scim.scim_error_response)  # SCIM clie
 
 for r in (auth.router, scenarios.router, sessions.router, live.router, analytics.router, assignments.router, i18n.router,
           certificates.router, lms.router, sso.router, saml.router, identity.router, scim.router,
-          reviews.router, notifications.router, paths.router, calls.router):
+          reviews.router, notifications.router, paths.router, calls.router, personas.router):
     app.include_router(r)
 
 

@@ -4,6 +4,7 @@ import { api, Scenario } from "../api";
 import { useApp } from "../context";
 import { useT } from "../i18n";
 import { Badge, Loading, scoreColor } from "../components/ui";
+import PersonaAvatar from "../components/PersonaAvatar";
 
 export default function Library() {
   const t = useT();
@@ -56,7 +57,7 @@ export default function Library() {
               <h3>{s.title}</h3>
               <p className="muted clamp">{s.description}</p>
               <div className="persona-mini">
-                <div className="avatar sm">{s.persona_name.charAt(0)}</div>
+                <PersonaAvatar personaId={s.avatar_version != null ? s.persona_id : null} name={s.persona_name} size="sm" version={s.avatar_version ?? undefined} />
                 <div><b>{s.persona_name}</b><small>{s.persona_role}</small></div>
               </div>
               <div className="sc-foot">

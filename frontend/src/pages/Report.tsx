@@ -70,6 +70,7 @@ export default function Report() {
       </header>
 
       {rv?.review && <ReviewBanner r={rv.review} />}
+      {s.twist && <div className="banner twist-banner">🎲 <span><b>{t("Curveball in this attempt")}:</b> {s.twist}</span></div>}
       {sentToLms && <div className="banner">📤 {t("Your result has been sent to your learning platform.")}</div>}
       {s.certificate && s.certificate.status === "valid" && mine && (
         <div className="banner cert-banner">🎓 <b>{t("Certificate earned!")}</b> {t("You passed this scenario.")}

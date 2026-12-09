@@ -64,7 +64,7 @@ async def live(ws: WebSocket, session_id: str, token: str = Query(...)):
     except Exception as e:  # noqa: BLE001
         return await _reject(ws, "STT_UNAVAILABLE", str(e))
 
-    conv = LiveConversation(rs.id, user.id, scenario, rs.language, send, stt)
+    conv = LiveConversation(rs.id, user.id, scenario, rs.language, send, stt, twist=rs.curveball or "")
     await conv.start()
     try:
         while True:

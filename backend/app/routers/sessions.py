@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -14,12 +15,13 @@ from .. import audit
 from ..db import get_db
 from ..config import settings
 from ..models import (Assignment, Certificate, Notification, ReviewComment, Role, RoleplaySession, Scenario, SessionReview, Turn,
-                      User, utcnow, LearningPath)
+                      User, utcnow, LearningPath, Persona)
 from ..responses import ok
 from ..security import current_user
 from ..services import llm, paths, sarvam, scoring, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
+from ..services.avatars import avatar_versions
 
 log = logging.getLogger("aalai.sessions")
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
@@ -34,6 +36,7 @@ class StartIn(BaseModel):
     language: Optional[str] = None  # override scenario language (e.g. practise the same scenario in Tamil)
     focus: Optional[str] = None  # competency key to practise (scoring.COMPETENCIES)
     code_mix: bool = False  # learner will mix English with the scenario language (e.g. Hinglish)
+    twist: bool = True  # let the persona throw one of the scenario's curveballs
 
 
 class TextTurnIn(BaseModel):
@@ -100,12 +103,14 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
         "started_at": rs.started_at.isoformat(), "ended_at": rs.ended_at.isoformat() if rs.ended_at else None,
         "overall_score": rs.overall_score, "assignment_id": rs.assignment_id,
         "focus": rs.focus, "code_mix": rs.code_mix,
+        "twist": rs.curveball if rs.status != "ACTIVE" else None, "has_twist": bool(rs.curveball),
         "evaluation": json.loads(rs.evaluation_json) if rs.evaluation_json else None,
         "metrics": json.loads(rs.metrics_json) if rs.metrics_json else None,
     }
     if s:
         d["scenario"] = {"id": s.id, "title": s.title, "category": s.category, "difficulty": s.difficulty,
-                         "persona_name": s.persona_name, "persona_role": s.persona_role,
+                         "persona_name": s.persona_name, "persona_role": s.persona_role, "persona_id": s.persona_id,
+                         "avatar_version": avatar_versions([s.persona_id]).get(s.persona_id or ""),
                          "learner_role": s.learner_role, "learner_objective": s.learner_objective,
                          "max_turns": s.max_turns, "duration_minutes": s.duration_minutes,
                          "voice_speaker": s.voice_speaker, "language": rs.language}
@@ -122,7 +127,7 @@ async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_t
     db.add(Turn(session_id=rs.id, speaker="learner", text=learner_text, audio_ms=audio_ms))
     db.commit()
     turns = _history(db, rs.id)
-    result = await llm.persona_reply(s, [(t.speaker, t.text) for t in turns])
+    result = await llm.persona_reply(s, [(t.speaker, t.text) for t in turns], twist=rs.curveball or "")
     persona_turn = Turn(session_id=rs.id, speaker="persona", text=result["reply"], mood=result["mood"])
     rs.persona_mood = result["mood"]
     db.add(persona_turn)
@@ -185,6 +190,14 @@ async def _localize_plan(plan: list[dict[str, Any]], language: str) -> list[dict
     return plan
 
 
+def pick_curveball(db: Session, s: Scenario) -> Optional[str]:
+    """One random twist from the scenario's own curveballs and its library persona's, so repeat attempts differ."""
+    pool = list(s.curveballs)
+    if s.persona_id and (p := db.get(Persona, s.persona_id)):
+        pool += [c for c in p.curveballs if c not in pool]
+    return random.choice(pool) if pool else None
+
+
 # ----------------------------------------------------------------------------- endpoints
 @router.post("")
 async def start_session(body: StartIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -208,7 +221,8 @@ async def start_session(body: StartIn, user: User = Depends(current_user), db: S
     if body.focus and body.focus not in scoring.COMPETENCIES:
         raise HTTPException(400, f"Unknown focus '{body.focus}'")
     rs = RoleplaySession(user_id=user.id, scenario_id=s.id, assignment_id=body.assignment_id,
-                         consent_transcript=True, language=language, focus=body.focus, code_mix=body.code_mix)
+                         consent_transcript=True, language=language, focus=body.focus, code_mix=body.code_mix,
+                         curveball=pick_curveball(db, s) if body.twist else None)
     db.add(rs)
     db.commit()
     s = _scenario_for(db, rs)
@@ -296,7 +310,7 @@ async def end_session(session_id: str, request: Request, user: User = Depends(cu
     metrics["hints_used"] = rs.hints_used
     feedback_lang = user.preferred_language or "en-IN"
     evaluation = await llm.evaluate(s, [(t.speaker, t.text) for t in turns], metrics,
-                                    feedback_language=feedback_lang, focus=rs.focus)
+                                    feedback_language=feedback_lang, focus=rs.focus, twist=rs.curveball or "")
     evaluation = await _score(db, rs, s, evaluation, metrics, feedback_lang)
     rs.status, rs.ended_at = "COMPLETED", utcnow()
     rs.overall_score = evaluation["overall_score"]

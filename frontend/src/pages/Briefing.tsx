@@ -4,6 +4,7 @@ import { api, Framework, Scenario, SessionData, TurnResult } from "../api";
 import { useI18n } from "../i18n";
 import { useApp } from "../context";
 import { Badge, Card, Loading } from "../components/ui";
+import PersonaAvatar from "../components/PersonaAvatar";
 
 export default function Briefing() {
   const { id } = useParams();
@@ -17,6 +18,7 @@ export default function Briefing() {
   const [fw, setFw] = useState<Framework | null>(null);
   const [focus, setFocus] = useState(sp.get("focus") || "");
   const [codeMix, setCodeMix] = useState(false);
+  const [twist, setTwist] = useState(true);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -29,7 +31,7 @@ export default function Briefing() {
     try {
       const r = await api.post<{ session: SessionData; opening: string } & TurnResult>("/sessions", {
         scenario_id: s.id, consent_transcript: consent, language: lang, assignment_id: sp.get("assignment") || undefined,
-        focus: focus || undefined, code_mix: codeMix,
+        focus: focus || undefined, code_mix: codeMix, twist,
       });
       sessionStorage.setItem(`opening_${r.session.id}`, JSON.stringify({ audios: r.audios ?? [], text: r.opening }));
       nav(`/session/${r.session.id}`);
@@ -56,7 +58,7 @@ export default function Briefing() {
         </Card>
         <Card>
           <div className="persona-big">
-            <div className="avatar lg">{s.persona_name.charAt(0)}</div>
+            <PersonaAvatar personaId={s.avatar_version != null ? s.persona_id : null} name={s.persona_name} size="lg" version={s.avatar_version ?? undefined} />
             <div><h2>{s.persona_name}</h2><p className="muted">{s.persona_role}</p></div>
           </div>
           <p>{s.persona_personality}</p>
@@ -70,6 +72,12 @@ export default function Briefing() {
             <input type="checkbox" checked={codeMix} onChange={(e) => setCodeMix(e.target.checked)} />
             <span>{t("I mix languages (e.g. Hinglish) — transcribe code-mixed speech")}</span>
           </label>
+          {(s.curveballs.length > 0 || s.persona_id) && (
+            <label className="chip">
+              <input type="checkbox" checked={twist} onChange={(e) => setTwist(e.target.checked)} />
+              <span>🎲 {t("Surprise me: the persona may throw a curveball, so every attempt is different")}</span>
+            </label>
+          )}
           {fw && (
             <div>
               <small className="muted">{t("Practice focus (optional) — your report and coach hints will concentrate on it")}</small>

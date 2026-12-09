@@ -58,8 +58,10 @@ DIFFICULTY_GUIDE = {
 MOODS = ["hostile", "frustrated", "skeptical", "neutral", "curious", "interested", "convinced"]
 
 
-def persona_system_prompt(s: Scenario, streaming: bool = False) -> str:
-    """Build the in-character system prompt for a scenario's persona."""
+def persona_system_prompt(s: Scenario, streaming: bool = False, twist: str = "") -> str:
+    """Build the in-character system prompt for a scenario's persona (with this attempt's twist, if any)."""
+    twist_txt = (f"\nTWIST FOR THIS CONVERSATION: after your first or second reply, at a natural moment, bring this up yourself and "
+                 f"stick to it: {twist}. React realistically to how the trainee handles it.\n" if twist else "")
     return f"""You are role-playing a realistic human in a training simulation. Stay fully in character at all times.
 
 CHARACTER
@@ -72,7 +74,7 @@ CHARACTER
 SCENARIO: {s.title}
 {s.description}
 The trainee plays: {s.learner_role}. Their objective: {s.learner_objective}
-
+{twist_txt}
 DIFFICULTY: {s.difficulty}. {DIFFICULTY_GUIDE.get(s.difficulty, DIFFICULTY_GUIDE['medium'])}
 
 RULES
@@ -131,7 +133,7 @@ class MarkerFilter:
         return out
 
 
-async def persona_reply_stream(s: Scenario, history: list[tuple[str, str]]) -> AsyncIterator[str]:
+async def persona_reply_stream(s: Scenario, history: list[tuple[str, str]], twist: str = "") -> AsyncIterator[str]:
     """Stream the persona's next line as raw text deltas (ending with the [[mood..]] tag)."""
     if not settings.llm_enabled:
         r = _mock_persona(s, history)
@@ -140,7 +142,7 @@ async def persona_reply_stream(s: Scenario, history: list[tuple[str, str]]) -> A
             yield word
         yield f"\n[[mood={r['mood']};end={'true' if r['end_conversation'] else 'false'}]]"
         return
-    messages = [{"role": "system", "content": persona_system_prompt(s, streaming=True)}, *_history_messages(history)]
+    messages = [{"role": "system", "content": persona_system_prompt(s, streaming=True, twist=twist)}, *_history_messages(history)]
     stream = await _openai().chat.completions.create(
         model=settings.openai_model, messages=messages, temperature=0.8, stream=True, max_tokens=220,
     )
@@ -157,11 +159,11 @@ def _history_messages(history: list[tuple[str, str]]) -> list[dict[str, str]]:
     return msgs
 
 
-async def persona_reply(s: Scenario, history: list[tuple[str, str]]) -> dict[str, Any]:
+async def persona_reply(s: Scenario, history: list[tuple[str, str]], twist: str = "") -> dict[str, Any]:
     """Generate the persona's next line given the conversation so far."""
     if not settings.llm_enabled:
         return _mock_persona(s, history)
-    messages = [{"role": "system", "content": persona_system_prompt(s)}, *_history_messages(history)]
+    messages = [{"role": "system", "content": persona_system_prompt(s, twist=twist)}, *_history_messages(history)]
     data = await _json_chat(messages, settings.openai_model, temperature=0.8)
     mood = data.get("mood") if data.get("mood") in MOODS else "neutral"
     return {
@@ -193,7 +195,7 @@ async def coach_hint(s: Scenario, history: list[tuple[str, str]], focus: Optiona
 
 
 async def evaluate(s: Scenario, history: list[tuple[str, str]], metrics: dict[str, Any],
-                   feedback_language: str = "en-IN", focus: Optional[str] = None) -> dict[str, Any]:
+                   feedback_language: str = "en-IN", focus: Optional[str] = None, twist: str = "") -> dict[str, Any]:
     """Score the session against the scenario rubric and produce actionable feedback."""
     rubric = s.rubric or [{"name": "Communication", "description": "Clarity and empathy", "weight": 1}]
     if not settings.llm_enabled:
@@ -212,6 +214,8 @@ async def evaluate(s: Scenario, history: list[tuple[str, str]], metrics: dict[st
             f"Write all feedback text in {_lang_name(feedback_language)}, but quote the trainee verbatim in whatever language they used. "
             "Code-mixed speech (e.g. Hinglish) is normal and must not be penalised.\n\n"
             + (f"The trainee chose to focus on the competency '{focus}' this attempt; comment on it explicitly.\n" if focus else "")
+            + (f"The persona was told to introduce this unexpected twist: '{twist}'. Judge how well the trainee adapted to it, "
+               "and mention it in the summary.\n" if twist else "")
             + f"SCENARIO: {s.title}\nTrainee role: {s.learner_role}\nObjective: {s.learner_objective}\n"
             f"Persona: {s.persona_name}, {s.persona_role}. Hidden goals: {s.persona_hidden_goals}\n\n"
             f"RUBRIC (score each 0-10):\n{rubric_txt}\n\n"

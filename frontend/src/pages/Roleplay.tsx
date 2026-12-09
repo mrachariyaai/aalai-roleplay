@@ -6,6 +6,7 @@ import { LiveMsg, LiveVoice } from "../live";
 import { useApp } from "../context";
 import { useT } from "../i18n";
 import { Loading, MOOD_EMOJI } from "../components/ui";
+import PersonaAvatar from "../components/PersonaAvatar";
 
 type Phase = "idle" | "recording" | "thinking" | "speaking" | "evaluating" | "listening" | "user";
 type Mode = "live" | "ptt";
@@ -247,7 +248,7 @@ export default function Roleplay() {
           <button className={mode === "ptt" ? "active" : ""} onClick={() => switchMode("ptt")}>🎙️ {tr("Push-to-talk")}</button>
         </div>
         <div className={`persona-stage ${phase}`}>
-          <div className="avatar xl" style={{ ["--pulse" as string]: phase === "speaking" ? 1 : 0 }}>{sc.persona_name.charAt(0)}</div>
+          <PersonaAvatar personaId={sc.avatar_version != null ? sc.persona_id : null} version={sc.avatar_version ?? undefined} name={sc.persona_name} mood={mood} speaking={phase === "speaking"} size="xl" />
           <h2>{sc.persona_name}</h2>
           <p className="muted">{sc.persona_role}</p>
           <div className="mood">{MOOD_EMOJI[mood] ?? "😐"} <span>{mood}</span></div>
