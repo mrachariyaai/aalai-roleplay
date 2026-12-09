@@ -19,7 +19,7 @@ from .. import audit
 from ..config import settings
 from ..db import engine
 from ..models import RoleplaySession, User
-from ..services import sarvam_stream
+from ..services import voice
 from ..services.live import LiveConversation
 from .sessions import _scenario_for
 
@@ -47,8 +47,9 @@ async def live(ws: WebSocket, session_id: str, token: str = Query(...)):
             return await _reject(ws, "FORBIDDEN", "Not permitted to access this session")
         if rs.status != "ACTIVE":
             return await _reject(ws, "CONFLICT", f"Session is {rs.status}")
-        if not settings.voice_enabled:
-            return await _reject(ws, "VOICE_UNAVAILABLE", "Live voice needs SARVAM_API_KEY on the server")
+        provider = settings.voice_provider
+        if provider == "browser":
+            return await _reject(ws, "VOICE_UNAVAILABLE", "Live voice needs SARVAM_API_KEY or OPENAI_API_KEY on the server")
         scenario = _scenario_for(db, rs)
         audit.emit(db, "LIVE_VOICE_STARTED", actor=user.id, target=scenario.id, session_id=rs.id)
 
@@ -58,13 +59,14 @@ async def live(ws: WebSocket, session_id: str, token: str = Query(...)):
         async with lock:
             await ws.send_json(msg)
 
-    stt = sarvam_stream.make_stt(rs.language, "codemix" if rs.code_mix else "transcribe")
+    stt = voice.make_stt(provider, rs.language, rs.code_mix)
     try:
         await stt.connect()
     except Exception as e:  # noqa: BLE001
         return await _reject(ws, "STT_UNAVAILABLE", str(e))
 
-    conv = LiveConversation(rs.id, user.id, scenario, rs.language, send, stt, twist=rs.curveball or "")
+    conv = LiveConversation(rs.id, user.id, scenario, rs.language, send, stt, twist=rs.curveball or "",
+                            voice_provider=provider, mood=rs.persona_mood or "neutral")
     await conv.start()
     try:
         while True:

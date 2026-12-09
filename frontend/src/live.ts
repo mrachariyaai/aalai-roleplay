@@ -1,7 +1,7 @@
 // Live, hands-free voice: streams 16 kHz PCM mic audio to the backend over a WebSocket and plays the
 // persona's streamed PCM audio gaplessly. Barge-in happens on two paths:
 //   1. locally: if the mic picks up the learner while the persona is audible, playback stops at once;
-//   2. server-side: Sarvam VAD START_SPEECH cancels generation and sends {"type":"interrupt"}.
+//   2. server-side: the speech recognizer's start-of-speech event (Sarvam or OpenAI) cancels generation and sends {"type":"interrupt"}.
 import { auth } from "./api";
 
 export type LiveMsg =

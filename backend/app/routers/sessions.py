@@ -18,7 +18,7 @@ from ..models import (Assignment, Certificate, Role, RoleplaySession, Scenario, 
                       User, utcnow, LearningPath, Persona)
 from ..responses import ok
 from ..security import current_user
-from ..services import compliance, engagement, llm, paths, retention, sarvam, scoring, xapi
+from ..services import compliance, engagement, llm, paths, retention, scoring, voice, xapi
 from ..services.certificates import cert_out, issue_if_passed
 from ..services.metrics import compute_metrics
 from ..services.avatars import avatar_versions
@@ -79,15 +79,11 @@ def _scenario_for(db: Session, rs: RoleplaySession) -> Scenario:
     return s
 
 
-async def _speak(text: str, s: Scenario, enabled: bool = True) -> dict[str, Any]:
-    """TTS via Sarvam; falls back to the browser's speech synthesis on failure."""
+async def _speak(text: str, s: Scenario, enabled: bool = True, mood: Optional[str] = None) -> dict[str, Any]:
+    """TTS via the configured voice provider; falls back to the browser's speech synthesis."""
     if not enabled:
         return {"audios": [], "tts": "none"}
-    try:
-        return {"audios": await sarvam.text_to_speech(text, s.language, s.voice_speaker, s.voice_pace), "tts": "sarvam"}
-    except sarvam.VoiceUnavailable as e:
-        log.info("TTS fallback to browser: %s", e)
-        return {"audios": [], "tts": "browser"}
+    return await voice.speak(text, s, mood)
 
 
 def _turn_out(t: Turn) -> dict[str, Any]:
@@ -127,7 +123,7 @@ def session_out(rs: RoleplaySession, s: Optional[Scenario] = None, turns: Option
 
 
 async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_text: str,
-                        audio_ms: Optional[int], voice: bool) -> dict[str, Any]:
+                        audio_ms: Optional[int], synthesize: bool) -> dict[str, Any]:
     """Store the learner's utterance, get the persona's in-character reply, synthesize it."""
     db.add(Turn(session_id=rs.id, speaker="learner", text=learner_text, audio_ms=audio_ms))
     db.commit()
@@ -140,7 +136,7 @@ async def _persona_turn(db: Session, rs: RoleplaySession, s: Scenario, learner_t
     db.commit()
     learner_turns = sum(1 for t in turns if t.speaker == "learner")
     limit_reached = learner_turns >= s.max_turns
-    speech = await _speak(result["reply"], s, voice)
+    speech = await _speak(result["reply"], s, synthesize, result["mood"])
     return {
         "learner_text": learner_text,
         "compliance_alerts": compliance.live_alerts(s, learner_text),
@@ -260,7 +256,7 @@ async def start_session(body: StartIn, user: User = Depends(current_user), db: S
     db.add(rs)
     db.commit()
     ref = audit.emit(db, "SESSION_STARTED", actor=user.id, target=s.id, session_id=rs.id, detail="consent=transcript+voice")
-    speech = await _speak(opening, s)
+    speech = await _speak(opening, s, mood=mood)
     return ok({"session": session_out(rs, s, _history(db, rs.id)), "opening": opening, "mood": mood, **speech},
               audit_ref=ref, session_id=rs.id)
 
@@ -278,7 +274,7 @@ async def text_turn(session_id: str, body: TextTurnIn, user: User = Depends(curr
 @router.post("/{session_id}/turn/audio")
 async def audio_turn(session_id: str, audio: UploadFile = File(...), audio_ms: Optional[int] = Form(None),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Learner speaks: Sarvam STT -> OpenAI persona -> Sarvam TTS. Audio is processed in memory, never stored."""
+    """Learner speaks: STT -> OpenAI persona -> TTS (Sarvam or OpenAI voice). Audio is processed in memory, never stored."""
     rs = _load_owned(db, session_id, user)
     _require_active(rs)
     s = _scenario_for(db, rs)
@@ -288,9 +284,9 @@ async def audio_turn(session_id: str, audio: UploadFile = File(...), audio_ms: O
     if len(blob) > MAX_AUDIO_BYTES:
         raise HTTPException(413, "Audio clip too large; keep each turn under ~30 seconds")
     try:
-        stt = await sarvam.speech_to_text(blob, audio.filename or "turn.webm", audio.content_type or "audio/webm", rs.language,
-                                          mode="codemix" if rs.code_mix else "transcribe")
-    except sarvam.VoiceUnavailable as e:
+        stt = await voice.transcribe(blob, audio.filename or "turn.webm", audio.content_type or "audio/webm", rs.language,
+                                     code_mix=rs.code_mix)
+    except voice.VoiceUnavailable as e:
         raise HTTPException(503, {"code": "STT_UNAVAILABLE", "message": str(e)})
     text = stt["transcript"]
     if not text:

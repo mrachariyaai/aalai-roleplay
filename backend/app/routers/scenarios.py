@@ -124,8 +124,8 @@ def meta():
         "categories": CATEGORIES, "languages": LANGUAGES, "speakers": SPEAKERS,
         "difficulties": ["easy", "medium", "hard"],
         "providers": {"llm": "openai" if settings.llm_enabled else "mock",
-                      "voice": "sarvam" if settings.voice_enabled else "browser",
-                      "live_voice": settings.voice_enabled,
+                      "voice": settings.voice_provider,
+                      "live_voice": settings.live_voice_enabled,
                       "model": settings.openai_model},
     })
 

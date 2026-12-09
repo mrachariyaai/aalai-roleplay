@@ -30,6 +30,11 @@ class Settings:
     openai_eval_model: str = os.getenv("OPENAI_EVAL_MODEL", "") or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     openai_image_model: str = os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-2")  # persona avatars
     openai_image_quality: str = os.getenv("OPENAI_IMAGE_QUALITY", "low")  # low | medium | high
+    # OpenAI voice (used when Sarvam is not configured, or VOICE_PROVIDER=openai)
+    openai_tts_model: str = os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts")
+    openai_stt_model: str = os.getenv("OPENAI_STT_MODEL", "gpt-4o-transcribe")
+    openai_realtime_url: str = os.getenv("OPENAI_REALTIME_URL", "wss://api.openai.com/v1/realtime")
+    voice_provider_pref: str = os.getenv("VOICE_PROVIDER", "auto").strip().lower()  # auto | sarvam | openai | browser
     retention_interval_hours: float = float(os.getenv("RETENTION_INTERVAL_HOURS", "6"))  # 0 = only on demand
     app_timezone: str = os.getenv("APP_TIMEZONE", "Asia/Kolkata")  # day boundaries for streaks and weekly goals
 
@@ -82,6 +87,24 @@ class Settings:
     def voice_enabled(self) -> bool:
         """True when Sarvam STT/TTS is configured."""
         return bool(self.sarvam_api_key)
+
+    @property
+    def voice_provider(self) -> str:
+        """Who listens and speaks for the persona: "sarvam", "openai", or "browser" (the browser's own speech).
+
+        VOICE_PROVIDER=auto (default) prefers Sarvam, then OpenAI. A named provider without its key falls back to the browser.
+        """
+        pref = self.voice_provider_pref
+        if pref in ("auto", "sarvam") and self.sarvam_api_key:
+            return "sarvam"
+        if pref in ("auto", "openai") and self.openai_api_key:
+            return "openai"
+        return "browser"
+
+    @property
+    def live_voice_enabled(self) -> bool:
+        """True when hands-free live voice (streaming recognition + speech, barge-in) is available."""
+        return self.voice_provider != "browser"
 
 
 settings = Settings()

@@ -98,7 +98,9 @@ export default function Briefing() {
           </div>
           <label className="consent">
             <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-            <span>{t("I consent to my voice being processed by AI speech services (Sarvam AI) and OpenAI to run this simulation, and to my transcript being stored for feedback. Audio is not stored. I can delete this session anytime.")}</span>
+            <span>{meta?.providers.voice === "openai"
+              ? t("I consent to my voice being processed by OpenAI to run this simulation, and to my transcript being stored for feedback. Audio is not stored. I can delete this session anytime.")
+              : t("I consent to my voice being processed by AI speech services (Sarvam AI) and OpenAI to run this simulation, and to my transcript being stored for feedback. Audio is not stored. I can delete this session anytime.")}</span>
           </label>
           {err && <div className="error">{err}</div>}
           <button className="primary big" disabled={!consent || busy} onClick={start}>{busy ? t("Connecting…") : `🎙️ ${t("Start roleplay")}`}</button>

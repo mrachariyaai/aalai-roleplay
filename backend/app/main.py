@@ -84,8 +84,8 @@ for r in (auth.router, scenarios.router, sessions.router, live.router, analytics
 def health():
     """Liveness + provider status."""
     return {"status": "ok", "llm": "openai" if settings.llm_enabled else "mock",
-            "voice": "sarvam" if settings.voice_enabled else "browser-fallback",
-            "live_voice": settings.voice_enabled}
+            "voice": settings.voice_provider if settings.live_voice_enabled else "browser-fallback",
+            "live_voice": settings.live_voice_enabled}
 
 
 # Serve the built React app (frontend/dist) from the same origin in production.
